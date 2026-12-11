@@ -790,6 +790,95 @@ function displayGameStats(
         count('games_points.stats.tien_len_instant_wins', stats.instant_wins),
       );
     }; break;
+    case GamePointsGames.BRIDGE: {
+      details.push(
+        count('games_points.stats.tricks_taken', stats.tricks_taken),
+        count('games_points.stats.match_wins', stats.match_wins),
+      );
+    }; break;
+    case GamePointsGames.HANAFUDA: {
+      details.push(
+        count('games_points.stats.best_stop', stats.best_stop),
+        count('games_points.stats.yaku_made', stats.yaku_made),
+        count('games_points.stats.koikoi_paid', stats.koikoi_paid),
+        count('games_points.stats.max_go_count', stats.max_go_count),
+        count('games_points.stats.koikoi_games', stats.koikoi_games),
+        count('games_points.stats.gostop_games', stats.gostop_games),
+      );
+    }; break;
+    case GamePointsGames.BADUK: {
+      details.push(
+        count('games_points.stats.baduk_captures', stats.captures),
+        count('games_points.stats.best_capture', stats.best_capture),
+        count('games_points.stats.baduk_best_margin', stats.best_margin_half_points === undefined ? undefined : stats.best_margin_half_points / 2),
+        count('games_points.stats.wins_9', stats.wins_9),
+        count('games_points.stats.wins_13', stats.wins_13),
+        count('games_points.stats.wins_19', stats.wins_19),
+      );
+    }; break;
+    case GamePointsGames.BACKGAMMON: {
+      details.push(
+        count('games_points.stats.gammons', stats.gammons),
+        count('games_points.stats.backgammons', stats.backgammons),
+        count('games_points.stats.hits', stats.hits),
+        count('games_points.stats.max_comeback_pips', stats.max_comeback_pips),
+        count('games_points.stats.highest_cube', stats.highest_cube),
+        count('games_points.stats.standard_wins', stats.standard_wins),
+        count('games_points.stats.hyper_wins', stats.hyper_wins),
+        count('games_points.stats.nack_wins', stats.nack_wins),
+      );
+    }; break;
+    case GamePointsGames.AIR_HOCKEY: {
+      details.push(
+        count('games_points.stats.goals', stats.goals),
+        count('games_points.stats.saves', stats.saves),
+        count('games_points.stats.two_puck_goals', stats.two_puck_goals),
+        count('games_points.stats.shutouts', stats.shutouts),
+        count('games_points.stats.doubles_wins', stats.doubles_wins),
+      );
+    }; break;
+    case GamePointsGames.ROUNDNET: {
+      details.push(
+        count('games_points.stats.aces', stats.aces),
+        count('games_points.stats.spikes', stats.spikes),
+        count('games_points.stats.digs', stats.digs),
+        count('games_points.stats.drop_shots', stats.drop_shots),
+        count('games_points.stats.rim_faults', stats.rim_faults),
+        count('games_points.stats.rallies_won', stats.rallies_won),
+        count('games_points.stats.best_rally', stats.best_rally),
+      );
+    }; break;
+    case GamePointsGames.FOUR_SQUARE: {
+      details.push(
+        count('games_points.stats.king_rallies', stats.king_rallies),
+        count('games_points.stats.eliminations', stats.eliminations),
+        count('games_points.stats.longest_reign', stats.longest_reign),
+        count('games_points.stats.longest_rally', stats.longest_rally),
+        count('games_points.stats.aces_defeated', stats.aces_defeated),
+        count('games_points.stats.matches_won', stats.matches_won),
+      );
+    }; break;
+    case GamePointsGames.TETHERBALL: {
+      details.push(
+        count('games_points.stats.rounds_won', stats.rounds_won),
+        count('games_points.stats.rallies_played', stats.rallies_played),
+        count('games_points.stats.longest_rally', stats.longest_rally),
+        count('games_points.stats.sweet_hits', stats.sweet_hits),
+        count('games_points.stats.clean_sweeps', stats.clean_sweeps),
+        count('games_points.stats.comebacks', stats.comebacks),
+      );
+    }; break;
+    case GamePointsGames.DIE_TOSS: {
+      details.push(
+        count('games_points.stats.tosses', stats.tosses),
+        count('games_points.stats.catches', stats.catches),
+        count('games_points.stats.points_scored', stats.points_scored),
+        count('games_points.stats.plunks', stats.plunks),
+        count('games_points.stats.clinks', stats.clinks),
+        count('games_points.stats.fifes', stats.fifes),
+        count('games_points.stats.shutouts', stats.shutouts),
+      );
+    }; break;
     case GamePointsGames.WHIST: {
       details.push(
         count('games_points.stats.tricks_taken', stats.tricks_taken),
