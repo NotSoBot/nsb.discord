@@ -736,6 +736,7 @@ export async function editGuildSettings(
     ['banClean', 'ban_clean'],
     ['disabledLoggerEvents', 'disabled_logger_events'],
     ['moderationDmDisabled', 'moderation_dm_disabled'],
+    ['channelPrefix', 'channel_prefix'],
     ['prefixCommandPermissions', 'prefix_command_permissions'],
     ['prefixes', 'prefixes'],
     ['rulesAdminBypass', 'rules_admin_bypass'],
@@ -941,8 +942,10 @@ export async function fetchJob(
   context: RequestContext,
   jobId: string,
   signal?: AbortSignal,
+  waitSeconds?: number,
+  binary = false,
 ) {
-  return raw.fetchJob(context, jobId, signal);
+  return raw.fetchJob(context, jobId, signal, waitSeconds, binary);
 }
 
 
@@ -1424,9 +1427,11 @@ export async function postGuildReportMessageDelivered(
   guildId: string,
   reportId: string,
   messageId: string,
+  token: string,
+  checkpoint?: RestOptions.GuildReportDeliveryCheckpoint,
 ) {
   const communityId = await resolveDiscordGuildCommunityId(context, guildId);
-  return raw.postCommunityReportMessageDelivered(context, communityId, reportId, messageId);
+  return raw.postCommunityReportMessageDelivered(context, communityId, reportId, messageId, token, checkpoint);
 }
 
 

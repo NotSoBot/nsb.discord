@@ -17,7 +17,7 @@ import { EventSubscription, Timers } from 'detritus-utils';
 import { deleteFile, fetchFile, fetchFileVanity } from '../api';
 import { RestResponsesRaw } from '../api/types';
 import { MessageComponentCustomIds, RedisChannels } from '../constants';
-import { ApiEventsSpewer } from '../apievents';
+import { ApiEventsSpewer, ApiEventsSpewerEvents } from '../apievents';
 import { log } from '../log';
 import { captureError } from '../sentry';
 import { recordComponentPress } from '../usageevents';
@@ -58,7 +58,8 @@ const REUPLOAD_DOWNLOAD_TIMEOUT = 5 * 60 * 1000;
 
 
 class ComponentsListener extends Listener {
-  // the guild report replies missed while this process was down went out (`catchUpReportReplies`)
+  private reportScanTimer?: NodeJS.Timeout;
+  private scanningReportReplies = false;
   reportRepliesCaughtUp = false;
 
   // once per process, from the cluster's startup when it's ready (a `.refresh` doesn't run it again)
@@ -67,8 +68,22 @@ class ComponentsListener extends Listener {
       return;
     }
     this.reportRepliesCaughtUp = true;
+    this.scanReportReplies(cluster);
+  }
+
+  stop(cluster: ClusterClient | ShardClient) {
+    clearInterval(this.reportScanTimer);
+    this.reportScanTimer = undefined;
+    super.stop(cluster);
+  }
+
+  private scanReportReplies(cluster: ClusterClient): void {
+    if (this.scanningReportReplies) return;
+    this.scanningReportReplies = true;
     deliverUndeliveredGuildReportMessages(cluster).catch((error) => {
       log.error('Failed to catch up on guild report replies', error);
+    }).finally(() => {
+      this.scanningReportReplies = false;
     });
   }
 
@@ -230,10 +245,17 @@ class ComponentsListener extends Listener {
     }
 
     {
+      // A fresh gateway session cannot replay events missed during the disconnect.
+      subscriptions.push(apiEvents.subscribe(ApiEventsSpewerEvents.RESYNC, () => this.scanReportReplies(cluster)));
+      // Startup may precede lease expiry. Reconnect this timer along with the subscriptions on a refresh.
+      this.reportScanTimer = setInterval(() => {
+        if (this.reportRepliesCaughtUp) this.scanReportReplies(cluster);
+      }, 60_000).unref();
+    }
+
+    {
       // a reply on a member's report, from either side's Respond button or the dashboard
       const subscription = apiEvents.subscribe(RedisChannels.GUILD_REPORT_MESSAGE_CREATE, (payload: RedisPayloads.GuildReportMessageCreate) => {
-        // TODO: remove with the trace in `onGuildReportMessageCreate`
-        log.info(`[guild report reply] event ${payload && payload.report && payload.report.id} arrived on cluster ${cluster.clusterId}`);
         onGuildReportMessageCreate(cluster, payload).catch((error) => {
           log.error(`Failed to deliver guild report ${payload.report.id}'s reply ${payload.message.id}`, error);
         });

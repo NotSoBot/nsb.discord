@@ -174,6 +174,7 @@ async function createMediaMessage(
   download?.signal.throwIfAborted();
   const job = await utilitiesFetchMedia(context, {
     ...fetchOptions,
+    binary: !autoEmbed,
     signal: download?.signal,
     mediaGallerySize: (gallery) ? getGallerySize() : undefined,
     mediaPosition: args.mediaPosition,
@@ -255,6 +256,7 @@ async function createMediaMessage(
     };
   };
   return jobReply(context, job, {
+    binary: true,
     signal: download?.signal,
     send: async (response) => {
       if (!autoEmbedUpsellChecked && !response.items[0].download_quality && canAutoEmbedSite && 3 <= downloadCount) {

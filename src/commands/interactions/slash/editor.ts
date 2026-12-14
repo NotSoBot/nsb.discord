@@ -92,8 +92,8 @@ export default class EditorCommand extends BaseSlashCommand {
 
   async run(context: Interaction.InteractionContext, args: EditorCommandArgs) {
     // the gate: who the editor's open to, an App Channel bound to NotSoBot (it has the editor open inline, another
-    // launch there would only stack a second one), the decoy channel and a channel the server turned NotSoBot off in
-    // (an activity would post that it started)
+    // launch there would only stack a second one), and the decoy channel (channels where NotSoBot is turned off still
+    // launch quietly with no launch message)
     if (await refuseCommandLaunch(context, 'command')) {
       return;
     }

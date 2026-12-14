@@ -188,9 +188,11 @@ export function parseComponentFromData(
       }
       for (let x of data.components) {
         const component = parseComponentFromData(x, MessageComponentTypes.ACTION_ROW, undefined, translate);
+        if (1 < data.components.length && component.type === MessageComponentTypes.SELECT_MENU) {
+          throw new TagError(translate('tagscript.components.select_menu_alone'));
+        }
         actionRow.components.push(component);
       }
-      // todo: add check for select menu, only 1 allowed per action row, with nothing else inside
       return actionRow;
     }; break;
     case MessageComponentTypes.BUTTON: {
@@ -208,21 +210,24 @@ export function parseComponentFromData(
         style: MessageComponentButtonStyles.PRIMARY,
         type: MessageComponentTypes.BUTTON,
       };
-      if ('style' in data && !isNaN(data.style) && data.style in MessageComponentButtonStyles && data.style !== MessageComponentButtonStyles.PREMIUM) {
-        // todo: add better checks against MessageComponentButtonStyles since rn the enum is {...{value: key}, ...{key: value}}
-        button.style = data.style;
+      const style = typeof(data.style) === 'string' ? Number(data.style) : data.style;
+      if (Number.isInteger(style) && MessageComponentButtonStyles.PRIMARY <= style && style <= MessageComponentButtonStyles.DANGER) {
+        button.style = style;
       }
       if ('disabled' in data) {
         button.disabled = !!data.disabled;
       }
-      if ('url' in data && typeof(data.url) === 'string') {
-        button.url = data.url.slice(0, 512);
-        button.style = MessageComponentButtonStyles.LINK;
-      } else if ('label' in data && typeof(data.label) === 'string') {
-        button.label = data.label.slice(0, 80);
-        if (button.style === MessageComponentButtonStyles.LINK) {
-          button.style = MessageComponentButtonStyles.PRIMARY;
+      if (data.url != null || style === MessageComponentButtonStyles.LINK) {
+        const url = typeof(data.url) === 'string' ? data.url.trim() : '';
+        if (512 < url.length || !/^(https?|discord):\/{2,3}[^/?#\s]/i.test(url) || !URL.canParse(url)) {
+          throw new TagError(translate('tagscript.components.button_url'));
         }
+        button.url = url;
+        button.style = MessageComponentButtonStyles.LINK;
+      }
+      const label = typeof(data.label) === 'string' ? data.label.slice(0, 80) : '';
+      if (label.trim()) {
+        button.label = label;
       }
       if ('emoji' in data) {
         const emoji = parseComponentEmoji(data.emoji);
@@ -231,10 +236,13 @@ export function parseComponentFromData(
         }
       }
       if ('run' in data && typeof(data.run) === 'string') {
+        if (button.url && data.run) {
+          throw new TagError(translate('tagscript.components.link_run'));
+        }
         button.run = data.run;
       }
-      if (!button.url && !button.label && !button.emoji) {
-        throw new TagError(translate('tagscript.components.buttons_must_contain_a_url_or_a_label'));
+      if (!button.label && !button.emoji) {
+        throw new TagError(translate('tagscript.components.button_content'));
       }
       if ('ai_input' in data && data.ai_input !== undefined && data.ai_input !== null && data.ai_input !== false) {
         button.ai_input = parseComponentAIInput(data.ai_input, button.label);

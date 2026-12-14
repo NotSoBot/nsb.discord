@@ -656,12 +656,14 @@ import * as ModerationClean from './moderation.clean';
 import * as ModerationCommandsUsage from './moderation.commands.usage';
 import * as ModerationKick from './moderation.kick';
 import * as ModerationMute from './moderation.mute';
+import * as ModerationMuteList from './moderation.mute.list';
 import * as ModerationNick from './moderation.nick';
 import * as ModerationNickMass from './moderation.nick.mass';
 import * as ModerationNickMassReset from './moderation.nick.mass.reset';
 import * as ModerationPin from './moderation.pin';
 import * as ModerationPrune from './moderation.prune';
 import * as ModerationReports from './moderation.reports';
+import * as ModerationRoleMass from './moderation.role.mass';
 import * as ModerationRules from './moderation.rules';
 import * as ModerationRulesAdd from './moderation.rules.add';
 import * as ModerationRulesAdminBypass from './moderation.rules.adminbypass';
@@ -734,6 +736,7 @@ import * as OwnerWarn from './owner.warn';
 import * as OwnerUploadCommands from './owner.upload.commands';
 
 import * as PrefixesAdd from './prefixes.add';
+import * as PrefixesChannel from './prefixes.channel';
 import * as PrefixesClear from './prefixes.clear';
 import * as PrefixesList from './prefixes.list';
 import * as PrefixesRemove from './prefixes.remove';
@@ -1548,12 +1551,14 @@ export {
   ModerationCommandsUsage,
   ModerationKick,
   ModerationMute,
+  ModerationMuteList,
   ModerationNick,
   ModerationNickMass,
   ModerationNickMassReset,
   ModerationPin,
   ModerationPrune,
   ModerationReports,
+  ModerationRoleMass,
   ModerationRules,
   ModerationRulesAdd,
   ModerationRulesAdminBypass,
@@ -1626,6 +1631,7 @@ export {
   OwnerUploadCommands,
 
   PrefixesAdd,
+  PrefixesChannel,
   PrefixesClear,
   PrefixesList,
   PrefixesRemove,

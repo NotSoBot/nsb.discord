@@ -51,6 +51,10 @@ export function checkDownloadDeadline(): void {
   storage.getStore()?.check();
 }
 
+export function getDownloadSignal(): AbortSignal | undefined {
+  return storage.getStore()?.signal;
+}
+
 export function bindDownloadDelivery(request: Request, restRequest: RestRequest): void {
   const scope = storage.getStore();
   if (!scope || request.method === 'GET') return;

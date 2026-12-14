@@ -61,8 +61,8 @@ export default class LaunchCommand extends BaseInteractionCommand {
 
   async run(context: Interaction.InteractionContext) {
     // the launch has to be this interaction's first answer within discord's 3 seconds, and nothing defers it. the gate
-    // (who the editor's open to, an App Channel that already shows it, the decoy channel, a channel the server turned
-    // NotSoBot off in) answers from memory when it refuses
+    // (who the editor's open to, an App Channel that already shows it, the decoy channel) answers from memory when it
+    // refuses; channels where NotSoBot is turned off still launch quietly with no launch message
     if (await refuseCommandLaunch(context, 'entry_point')) {
       return;
     }

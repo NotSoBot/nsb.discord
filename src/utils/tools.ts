@@ -55,6 +55,8 @@ import UserSettingsStore from '../stores/usersettings';
 import { checkDownloadDeadline } from './downloaddeadline';
 import { CommandRunCancelledError, DiscordLinkError, UserError } from './errors';
 import { getCachedTranslator, getTranslator, randomThinkingText, TranslationKey, Translator } from './i18n';
+import { JobPoll } from './jobpoll';
+import { JobFile, mediaFileValue } from './jobfile';
 import { getSelectedMediaUsedLine } from './selectedmedia';
 
 import { Endpoints, deleteJob, fetchJob, moderationSafetyScan, moderationTextScan, utilitiesFetchMedia } from '../api';
@@ -476,8 +478,8 @@ export async function replaceInteractionResponse(
   await context.deleteResponse().catch(() => {});
 }
 
-// Discord caps a message request at 25 MiB. Reserve 4% of the applicable limit for JSON and multipart headers.
-const MAX_MESSAGE_REQUEST_BYTES = 25 * 1024 * 1024;
+// Only individual attachments above this size use Discord's rate-limited upload slot endpoint.
+const MAX_INLINE_FILE_BYTES = 25 * 1024 * 1024;
 
 export async function prepareFiles(
   context: Command.Context | Interaction.InteractionContext | ComponentContext | InteractionModalContext,
@@ -493,6 +495,11 @@ export async function prepareFiles(
   }));
   const sizes: number[] = [];
   for (const file of files) {
+    if (file.value instanceof JobFile) {
+      if (file.value.size > limit) throw tooLarge();
+      sizes.push(file.value.size);
+      continue;
+    }
     if (isStream(file.value)) {
       // Detritus buffers multipart streams too. Stop reading as soon as this destination's limit is exceeded.
       const chunks: Buffer[] = [];
@@ -512,7 +519,14 @@ export async function prepareFiles(
     if (size > limit) throw tooLarge();
     sizes.push(size);
   }
-  if (sizes.reduce((sum, size) => sum + size, 0) < Math.min(limit, MAX_MESSAGE_REQUEST_BYTES) * 0.96) {
+  // Check every file before starting any transfer. Resolve inline job results sequentially so a
+  // Discord retry can reuse the bytes without fetching the job again.
+  for (const [index, file] of files.entries()) {
+    if (sizes[index] <= MAX_INLINE_FILE_BYTES && file.value instanceof JobFile) {
+      files[index] = {...file, value: await file.value.buffer(context, getCommandRunSignal(context))};
+    }
+  }
+  if (sizes.every(size => size <= MAX_INLINE_FILE_BYTES)) {
     options.file = undefined;
     options.files = files;
     return;
@@ -525,26 +539,39 @@ export async function prepareFiles(
   } else if (context.interaction.isBotPresent && (context.inDm || context.channel?.canView) && context.channelId) {
     channelId = context.channelId;
   }
-  const uploads = files.map((file, index) => {
+  const entries = files.map((file, index) => {
     const named = {...file, filename: file.filename || file.value?.name || `blob-${index}`};
     const {filename} = (file.hasSpoiler || options.hasSpoiler) ? spoilerfy(named) : named;
     return {id: CamelCaseToSnakeCase._FileId(file, index), filename: filename!, fileSize: sizes[index]};
   });
+  const uploads = entries.filter(entry => entry.fileSize > MAX_INLINE_FILE_BYTES);
   const {attachments} = await context.rest.createChannelAttachments(channelId, {files: uploads});
   const slots = new Map(Array.from(attachments.values(), (slot) => [String(slot.id), slot]));
   if (slots.size !== uploads.length || uploads.some(({id}) => !slots.has(String(id)))) {
     throw new Error('Discord returned incomplete attachment upload slots');
   }
   const prepared = [...(options.attachments || [])];
-  for (const [index, {id, filename}] of uploads.entries()) {
+  const inline: RequestTypes.File[] = [];
+  for (const [index, {id, filename, fileSize}] of entries.entries()) {
     const file = files[index];
+    const previous = prepared.findIndex((item) => String(item.id) === String(id));
+    if (fileSize <= MAX_INLINE_FILE_BYTES) {
+      // Removing the pre-uploaded files changes multipart positions. Keep the original IDs and
+      // attachment order so Detritus can merge each file's metadata into the right entry.
+      inline.push({...file, key: `files[${id}]`, filename});
+      if (previous < 0) prepared.push({id, filename});
+      continue;
+    }
     const slot = slots.get(String(id))!;
-    await slot.upload(file.value);
+    if (file.value instanceof JobFile) {
+      await file.value.upload(context, slot.uploadUrl, getCommandRunSignal(context));
+    } else {
+      await slot.upload(file.value);
+    }
     const attachment = {
       id, filename, description: file.description, durationSecs: file.durationSecs, isSpoiler: file.isSpoiler,
       title: file.title, waveform: file.waveform, originalContentType: file.contentType,
     };
-    const previous = prepared.findIndex((item) => String(item.id) === String(id));
     const uploaded = {...attachment, ...(previous < 0 ? {} : prepared[previous]), uploadedFilename: slot.uploadFilename};
     if (previous < 0) prepared.push(uploaded);
     else prepared[previous] = uploaded;
@@ -552,7 +579,7 @@ export async function prepareFiles(
   // Only replace the multipart files once every upload has succeeded.
   options.attachments = prepared;
   options.file = undefined;
-  options.files = [];
+  options.files = inline;
 }
 
 
@@ -2698,26 +2725,33 @@ function cancelJob(context: Command.Context | Interaction.InteractionContext | C
 
 // A status request can wait for auth, a REST bucket or the network. The polling deadline covers that wait too.
 async function fetchJobBeforeDeadline(
-  context: Command.Context | Interaction.InteractionContext | ComponentContext, jobId: string, deadline: number, signal?: AbortSignal,
+  context: Command.Context | Interaction.InteractionContext | ComponentContext,
+  jobId: string, deadline: number, poll: JobPoll, signal?: AbortSignal, binary = false,
 ): Promise<RestResponsesRaw.JobResponse | null> {
   const remaining = deadline - Date.now();
   if (remaining <= 0) {
     return null;
   }
   const controller = new AbortController();
-  const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-  let timer: ReturnType<typeof setTimeout>;
-  const expired = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      resolve(null);
-      controller.abort();
-    }, remaining);
-  });
+  const signals = [controller.signal];
+  const runSignal = getCommandRunSignal(context);
+  if (runSignal) signals.push(runSignal);
+  if (signal) signals.push(signal);
+  const requestSignal = signals.length === 1 ? controller.signal : AbortSignal.any(signals);
+  // Authentication can still be in progress before the REST transport observes the signal.
+  const stopped = Promise.withResolvers<null>();
+  const onAbort = () => controller.signal.aborted ? stopped.resolve(null) : stopped.reject(requestSignal.reason);
+  requestSignal.throwIfAborted();
+  requestSignal.addEventListener('abort', onAbort, {once: true});
+  const timer = setTimeout(() => controller.abort(), remaining);
   try {
-    const job = await Promise.race([fetchJob(context, jobId, requestSignal), expired]);
-    return Date.now() < deadline ? job : null;
+    const job = await Promise.race([fetchJob(context, jobId, requestSignal, poll.start(deadline), binary), stopped.promise]);
+    if (job === null || Date.now() >= deadline) return null;
+    requestSignal.throwIfAborted();
+    return job;
   } finally {
-    clearTimeout(timer!);
+    clearTimeout(timer);
+    requestSignal.removeEventListener('abort', onAbort);
   }
 }
 
@@ -2817,6 +2851,8 @@ export async function jobReply(
     actions?: MediaReplyActions | ((response: RestResponsesRaw.FileResponse) => MediaReplyActions | undefined),
     // An owning command awaits delivery and cancels the API job when its deadline fires.
     signal?: AbortSignal,
+    // Custom renderers must opt in: some reuse the payload after the job expires.
+    binary?: boolean,
     describe?: (response: RestResponsesRaw.FileResponse) => string | undefined,
     // the small text under the result (components v2, the others show it after `describe`'s)
     describeBelow?: (response: RestResponsesRaw.FileResponse) => string | undefined,
@@ -2831,7 +2867,7 @@ export async function jobReply(
     show?: (response: RestResponsesRaw.FileResponse) => RestResponsesRaw.FileResponse,
     spoiler?: boolean,
   } = {},
-  pollingTime: number = 500,
+  pollingTime?: number,
 ) {
   const replyOptions = (response: RestResponsesRaw.FileResponse) => ({
     actions: (typeof(options.actions) === 'function') ? options.actions(response) : options.actions,
@@ -2881,8 +2917,8 @@ export async function jobReply(
   // the command's own thinking reply when it's already out (a slow download before the job), so the text doesn't change
   const thinkingText = getSentThinkingText(context) || randomThinkingText(translate);
   // the api's first answer already says where it is (queued or running), so the first message does too. the api
-  // doesn't say when it started, but we poll often enough that the first time we see it running is close (the first
-  // answer can be up to `JOB_RESPONSE_BRIEF_WAIT` late, so the countdown might give it a couple seconds too many)
+  // doesn't say when it started, so the countdown begins when we first see it running. The shorter queue polls
+  // keep the estimate within a few seconds under normal network conditions.
   let startedAt = (job.status === 'started') ? Date.now() : null;
   let statusText = jobStatusText(translate, job, startedAt);
   let statusTextShownAt = (statusText) ? Date.now() : 0;
@@ -2908,6 +2944,10 @@ export async function jobReply(
   const jobRun = new JobRun(context, job.id, (startedAt === null) ? JobRunStates.QUEUED : JobRunStates.STARTED, signal ? null : MAX_JOB_WAIT_TIME);
   const timer = new Timers.Timeout();
   const deadline = Date.now() + MAX_JOB_WAIT_TIME;
+  const poll = new JobPoll(pollingTime);
+  const takenOver = () => message
+    ? !ownEditedAtUnix.has(message.editedAtUnix) || !message.canEdit
+    : context instanceof Interaction.InteractionContext && context.responseDeleted;
   const pollingFunction = async () => {
     // the trigger was edited or deleted, its job was already cancelled with it
     if (isCommandRunCancelled(context)) {
@@ -2919,26 +2959,28 @@ export async function jobReply(
     // how the job ended, set before showing it so a reply failing afterwards doesn't change what the job did
     let end: [JobRunStates, CommandResults] | null = null;
     try {
-      if (message) {
-        // the reply was edited or can't be anymore, nothing's waiting on the job
-        if (!ownEditedAtUnix.has(message.editedAtUnix) || !message.canEdit) {
-          end = [JobRunStates.TAKEN_OVER, CommandResults.CANCELLED];
-          return cancelJob(context, job.id);
-        }
-      } else if (context instanceof Interaction.InteractionContext && context.responseDeleted) {
-        // only we can edit an interaction's response, so deleting it is the only takeover. discord only tells us about
-        // the ones we get gateway events for (not ephemeral ones, or user installs without the bot), the deadline is
-        // still what stops the rest
+      // The thinking message can be edited or deleted during a long poll as well as between polls.
+      if (takenOver()) {
         end = [JobRunStates.TAKEN_OVER, CommandResults.CANCELLED];
         return cancelJob(context, job.id);
       }
-      const refreshedJob = signal ? await fetchJob(context, job.id, signal) : await fetchJobBeforeDeadline(context, job.id, deadline);
+      const binary = options.binary ?? (!options.show && !options.send);
+      const refreshedJob = await fetchJobBeforeDeadline(context, job.id, deadline, poll, signal, binary);
       if (signal?.aborted) return;
+      if (isCommandRunCancelled(context)) {
+        end = [JobRunStates.CANCELLED, CommandResults.CANCELLED];
+        return;
+      }
+      if (takenOver()) {
+        end = [JobRunStates.TAKEN_OVER, CommandResults.CANCELLED];
+        return cancelJob(context, job.id);
+      }
       if (!refreshedJob) {
         end = [JobRunStates.TIMED_OUT, CommandResults.RUN_ERROR];
         cancelJob(context, job.id);
         return await replyJobTimedOut(context, translate, job);
       }
+      poll.update(job, refreshedJob);
       job = refreshedJob;
       if (refreshedJob.result.error) {
         end = [JobRunStates.FAILED, await getRunErrorResult(new JobError(refreshedJob))];
@@ -2975,6 +3017,10 @@ export async function jobReply(
       keepPolling = true;
     } catch(error) {
       if (signal?.aborted) return;
+      if (isCommandRunCancelled(context)) {
+        end = [JobRunStates.CANCELLED, CommandResults.CANCELLED];
+        return;
+      }
       cancelJob(context, job.id);
       if (!end) {
         // the trigger was edited or deleted while posting (`editOrReply` refusing to), not a failure
@@ -3001,9 +3047,9 @@ export async function jobReply(
         jobRun.finish(state, result);
       }
     }
-    if (!signal?.aborted) timer.start(pollingTime, pollingFunction);
+    if (!signal?.aborted) timer.start(poll.delay(deadline), pollingFunction);
   };
-  timer.start(pollingTime, pollingFunction);
+  timer.start(poll.delay(deadline), pollingFunction);
   if (signal) {
     const onAbort = () => {
       timer.stop();
@@ -3025,7 +3071,7 @@ export async function jobReply(
 export async function jobWaitForResult(
   context: Command.Context | Interaction.InteractionContext | ComponentContext,
   job: RestResponsesRaw.JobResponse,
-  pollingTime: number = 500,
+  pollingTime?: number,
   // aborting stops polling and cancels the job, like a tag running out of time
   signal?: AbortSignal,
 ): Promise<RestResponsesRaw.JobResponse> {
@@ -3043,6 +3089,7 @@ export async function jobWaitForResult(
   return new Promise<RestResponsesRaw.JobResponse>((resolve, reject) => {
     const timer = new Timers.Timeout();
     const deadline = Date.now() + MAX_JOB_WAIT_TIME;
+    const poll = new JobPoll(pollingTime);
     if (signal) {
       onAbort = () => {
         timer.stop();
@@ -3060,7 +3107,7 @@ export async function jobWaitForResult(
         return reject(new CommandRunCancelledError());
       }
       try {
-        const refreshedJob = await fetchJobBeforeDeadline(context, job.id, deadline, signal);
+        const refreshedJob = await fetchJobBeforeDeadline(context, job.id, deadline, poll, signal);
         if (signal?.aborted) {
           return;
         }
@@ -3069,6 +3116,7 @@ export async function jobWaitForResult(
           const { translate } = await getTranslator(context);
           return reject(new Error(jobTimedOutText(translate, job)));
         }
+        poll.update(job, refreshedJob);
         job = refreshedJob;
         if (refreshedJob.result.error || refreshedJob.result.response) {
           return resolve(refreshedJob);
@@ -3078,7 +3126,7 @@ export async function jobWaitForResult(
           return resolve(refreshedJob);
         }
       } catch(error) {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !isCommandRunCancelled(context)) {
           cancelJob(context, job.id);
         }
         return reject(error);
@@ -3087,9 +3135,9 @@ export async function jobWaitForResult(
       if (signal && signal.aborted) {
         return;
       }
-      timer.start(pollingTime, pollingFunction);
+      timer.start(poll.delay(deadline), pollingFunction);
     };
-    timer.start(pollingTime, pollingFunction);
+    timer.start(poll.delay(deadline), pollingFunction);
   }).finally(() => {
     if (signal && onAbort) {
       signal.removeEventListener('abort', onAbort);
@@ -3962,7 +4010,7 @@ export interface MediaReplyResponseOptions {
 function mediaReplyResponseOptions(
   response: RestResponsesRaw.FileResponse,
   options: MediaReplyResponseOptions,
-): [Buffer, MediaReplyOptions] {
+): [Buffer | JobFile, MediaReplyOptions] {
   const { file, storage } = response.items[0];
   // discord sanitizes upload filenames like `filename_safe` does, the title shows the original (unicode, spaces) instead
   let filename = options.filename;
@@ -3971,8 +4019,7 @@ function mediaReplyResponseOptions(
     filename = file.filename_safe_base;
     title = file.filename;
   }
-  const buffer = (file.value) ? Buffer.from(file.value, 'base64') : Buffer.alloc(0);
-  return [buffer, {
+  return [mediaFileValue(file), {
     actions: options.actions,
     buttons: options.buttons,
     content: options.content,
@@ -4208,7 +4255,7 @@ async function createMediaReplyFilesMessage(
       contentType: file.metadata.mimetype,
       filename: filenames[i],
       hasSpoiler: spoiler,
-      value: (file.value) ? Buffer.from(file.value, 'base64') : Buffer.alloc(0),
+      value: mediaFileValue(file),
     });
     return {mimetype: file.metadata.mimetype, storage: null, url: `attachment://${filenames[i]}`};
   });
@@ -5202,8 +5249,8 @@ function markPrefixSlashTipShown(context: Command.Context): void {
 // when this process started, as unix ms. `process.uptime()` so a `.refresh` (a module reload) keeps the cache's cutoff
 const PROCESS_STARTED_AT = Date.now() - Math.round(process.uptime() * 1000);
 
-// the context channel's cached messages, newest first by id. `context.messages` is the whole shard's cache (6 hours of
-// every channel), the cache keeps an index per channel so this only goes through the ones in this channel.
+// the context channel's cached messages, newest first by id. `context.messages` is the whole shard's cache.
+// the cache keeps an index per channel so this only goes through the ones in this channel.
 // that index is in insertion order, not chat order: an edit, a pin or the bot editing its own old message
 // (`MESSAGE_UPDATE`, `rest.editMessage`) inserts an old message at the end, where reversing it would make it the newest
 // in the channel. so they're sorted by id, and anything posted before this process started is left out: only those

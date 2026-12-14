@@ -1,5 +1,4 @@
 import { Command, CommandClient } from 'detritus-client';
-import { Permissions } from 'detritus-client/lib/constants';
 
 import { CommandCategories, StatusEmojis } from '../../../constants';
 import { Formatter, I18n, Parameters, displayReply } from '../../../utils';
@@ -26,7 +25,6 @@ export default class WarningsCommand extends BaseCommand {
         id: Formatter.Commands.ModerationWarnings.COMMAND_ID,
         usage: '?<user:id|mention|name>',
       },
-      permissions: [Permissions.MODERATE_MEMBERS],
       // below `warnings remove`, which loads after it and would otherwise be read as `warnings` with the user "remove ..."
       priority: -1,
       type: Parameters.memberOrUser(),

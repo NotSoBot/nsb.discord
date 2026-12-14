@@ -717,8 +717,9 @@ export class NotSoCommandClient extends CommandClient {
       const guildId: string = context.guildId;
   
       const settings = await CommunitySettingsStore.getOrFetch(context, guildId);
-      if (settings && settings.prefixes.length) {
-        return settings.prefixes.map(({prefix}) => prefix);
+      const prefixes = settings?.prefixesFor(context.channelId);
+      if (prefixes?.length) {
+        return prefixes;
       }
     }
     return this.prefixes.custom;

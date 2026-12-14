@@ -3,6 +3,7 @@ import { I18n } from '../../../../../utils';
 import { BaseInteractionCommandOptionGroup } from '../../../basecommand';
 
 import { ServerPrefixesAddCommand } from './add';
+import { ServerPrefixesChannelCommand } from './channel';
 import { ServerPrefixesClearCommand } from './clear';
 import { ServerPrefixesListCommand } from './list';
 import { ServerPrefixesRemoveCommand } from './remove';
@@ -19,6 +20,7 @@ export class ServerPrefixesGroupCommand extends BaseInteractionCommandOptionGrou
     super({
       options: [
         new ServerPrefixesAddCommand(),
+        new ServerPrefixesChannelCommand(),
         new ServerPrefixesClearCommand(),
         new ServerPrefixesListCommand(),
         new ServerPrefixesRemoveCommand(),

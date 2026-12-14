@@ -69,6 +69,7 @@ test('a stalled poll cannot deliver a result after the command times out', async
   t.mock.timers.tick(500);
   await flush();
   assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.calls[0].arguments[3], 1);
   t.mock.timers.tick(MAX_JOB_WAIT_TIME - 500);
   await result;
   assert.equal(fetch.mock.calls[0].arguments[2].aborted, true);
@@ -79,6 +80,26 @@ test('a stalled poll cannot deliver a result after the command times out', async
   assert.equal(cancel.mock.callCount(), 1);
   assert.equal(context.editOrRespond.mock.callCount(), 1); // initial progress message
   assert.equal(context.editResponse.mock.callCount(), 1);
+});
+
+test('a reply deleted during a long poll cannot be replaced by the finished download', async t => {
+  const {context, cancel, run} = setup(t);
+  t.mock.method(api, 'utilitiesFetchMedia', async () => queued);
+  const poll = Promise.withResolvers();
+  const fetch = t.mock.method(api, 'fetchJob', () => poll.promise);
+  context.createMessage = t.mock.fn();
+  const result = run();
+  await flush();
+  t.mock.timers.tick(500);
+  await flush();
+  assert.equal(fetch.mock.callCount(), 1);
+  context.interaction.responseDeleted = true;
+  poll.resolve(done);
+  await result;
+  assert.equal(context.metadata.jobState, 'taken_over');
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.equal(context.createMessage.mock.callCount(), 0);
+  assert.equal(context.editOrRespond.mock.callCount(), 1);
 });
 
 test('an in-flight media follow-up is aborted and late completion cannot delete the original or send an error', async (t) => {
@@ -129,6 +150,37 @@ test('a completed download stays successful after the deadline passes', async (t
   assert.equal(context.editResponse.mock.callCount(), 0);
   assert.equal(cancel.mock.callCount(), 0);
 });
+
+for (const immediate of [true, false]) {
+  test(`slash download attaches a binary job result from the ${immediate ? 'initial response' : 'long poll'}`, async t => {
+    const {context, run} = setup(t);
+    const {JobFile} = require('../lib/utils/jobfile');
+    const result = structuredClone(done);
+    const file = result.result.response.items[0].file;
+    file.value = null;
+    file.binary = {job_id: 'test-job', index: 0};
+    file.metadata.size = 2 * 1024 * 1024;
+    const create = t.mock.method(api, 'utilitiesFetchMedia', async () => immediate ? result : queued);
+    const poll = t.mock.method(api, 'fetchJob', async () => result);
+    const bytes = Buffer.alloc(file.metadata.size);
+    const read = t.mock.method(JobFile.prototype, 'buffer', async () => bytes);
+    const slots = t.mock.fn();
+    context.client.rest = {createChannelAttachments: slots};
+    context.createMessage = t.mock.fn(async () => ({id: 'result'}));
+    context.deleteResponse = t.mock.fn(async () => {});
+    const finished = run();
+    await flush();
+    t.mock.timers.tick(500);
+    await finished;
+    assert.equal(create.mock.calls[0].arguments[1].binary, true);
+    if (!immediate) assert.equal(poll.mock.calls[0].arguments[4], true);
+    assert.equal(slots.mock.callCount(), 0);
+    assert.equal(read.mock.callCount(), 1);
+    assert.equal(read.mock.calls[0].this.jobId, 'test-job');
+    const message = context.createMessage.mock.calls[0].arguments[0];
+    assert.equal(message.files[0].value, bytes);
+  });
+}
 
 test('a timeout notice stuck in a Discord bucket expires before it can send', async (t) => {
   const {context, run} = setup(t);

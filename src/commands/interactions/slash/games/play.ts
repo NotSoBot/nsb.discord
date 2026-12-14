@@ -34,7 +34,7 @@ export class GamesPlayCommand extends BaseInteractionCommandOption {
 
   async run(context: Interaction.InteractionContext) {
     // the gate: who it's open to, an App Channel bound to NotSoBot (the activity is open inline, its Games tab is right
-    // there), the decoy channel and a channel the server turned NotSoBot off in (an activity would post that it started)
+    // there), and the decoy channel (channels where NotSoBot is turned off still launch quietly with no launch message)
     if (await refuseCommandLaunch(context, 'games')) {
       return;
     }

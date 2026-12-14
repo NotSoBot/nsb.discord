@@ -1,5 +1,5 @@
 import { Interaction, Structures } from 'detritus-client';
-import { ApplicationCommandOptionTypes, Permissions } from 'detritus-client/lib/constants';
+import { ApplicationCommandOptionTypes } from 'detritus-client/lib/constants';
 
 import { Formatter, I18n } from '../../../../../utils';
 
@@ -23,7 +23,6 @@ export class ModerationWarningsListCommand extends BaseInteractionCommandOption 
 
   constructor() {
     super({
-      permissions: [Permissions.MODERATE_MEMBERS],
       options: [
         {
           name: 'user',

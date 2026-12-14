@@ -9,10 +9,11 @@ import { GuildPrefixCommandPermissions } from '../constants';
 // guild id -> when its fill failed (no `applications.commands` scope fails every time), not retried for a bit, every
 // non-admin command in it used to ask again
 const RETRY_AFTER = 5 * 60 * 1000;
-const failures = new Collections.BaseCollection<string, number>({expire: RETRY_AFTER});
+// These are passive caches. Their expiry sweeps should never keep a process alive by themselves.
+const failures = new Collections.BaseCollection<string, number>({expire: RETRY_AFTER, unref: true});
 // the ones discord refused (403, the install has no `applications.commands` scope) apart from the ones that just
 // didn't work (a 5xx, a timeout): only the first says there are no command permissions to go by
-const refusals = new Collections.BaseCollection<string, number>({expire: RETRY_AFTER});
+const refusals = new Collections.BaseCollection<string, number>({expire: RETRY_AFTER, unref: true});
 
 // (a button press too: only its `client` is read)
 type AnyContext = Command.Context | Interaction.InteractionContext | ComponentContext;

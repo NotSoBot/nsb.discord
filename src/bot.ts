@@ -257,7 +257,7 @@ const cluster = new ClusterClient('', {
   cache: {
     applicationCommandPermissions: {enabled: true},
     autoModerationRules: {enabled: false},
-    messages: {expire: 6 * 60 * 60 * 1000}, // messages expire after 6 hours
+    messages: {expire: 6 * 60 * 60 * 1000}, // logging and bot replies. MessageCacheListener trims ordinary chat sooner
   },
   gateway: {
     identifyProperties: {

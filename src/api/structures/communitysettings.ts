@@ -84,6 +84,16 @@ export class CommunitySettings extends BaseStructure {
     return (this.discord) ? this.discord.prefixes : Collections.emptyBaseCollection;
   }
 
+  get channelPrefixes(): Record<string, Array<string>> {
+    return this.discord?.settings?.channelPrefixes ?? {};
+  }
+
+  // An empty override inherits the server's current prefixes. An empty server uses the client's defaults.
+  prefixesFor(channelId?: string | null): Array<string> {
+    const override = channelId && this.channelPrefixes[channelId];
+    return override?.length ? Array.from(override) : this.prefixes.map(({prefix}) => prefix);
+  }
+
   get rules(): Collections.BaseCollection<string, CommunitySettingsRule> {
     return (this.discord) ? this.discord.rules : Collections.emptyBaseCollection;
   }
@@ -571,6 +581,7 @@ const keysDiscordGuildSettingsChild = new Collections.BaseSet<string>([
   NotSoApiKeys.BAN_CLEAN,
   NotSoApiKeys.MODERATION_DM_DISABLED,
   NotSoApiKeys.MUSIC_DJ_ROLE_ID,
+  NotSoApiKeys.CHANNEL_PREFIXES,
   NotSoApiKeys.PREFIX_COMMAND_PERMISSIONS,
   NotSoApiKeys.RULES_ADMIN_BYPASS,
   NotSoApiKeys.WARNINGS_ACTIONS,
@@ -586,6 +597,7 @@ export class DiscordGuildSettingsChild extends BaseStructure {
   banClean: number = BAN_CLEAN_DEFAULT;
   moderationDmDisabled: number = 0;
   musicDjRoleId: null | string = null;
+  channelPrefixes: Record<string, Array<string>> = {};
   prefixCommandPermissions: GuildPrefixCommandPermissions = GuildPrefixCommandPermissions.COMMANDS;
   rulesAdminBypass: boolean = true;
   warningsActions: Array<RestResponsesRaw.GuildWarningAction> = [];

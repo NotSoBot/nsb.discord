@@ -20,8 +20,8 @@ export interface EditMediaCommandArgs extends ContextMenuMessageArgs {
 export const COMMAND_NAME = 'Edit Media';
 
 // the media editor activity on the message's media, where it can launch (`canLaunchEditorHere`). anywhere else (the
-// editor isn't open to them yet, NotSoBot's turned off here) a menu of media commands to run on it, each result posted
-// for everyone (it's meant to be shared, like Quote)
+// editor isn't open to them yet, the decoy channel, an App Channel) a menu of media commands to run on it, each result
+// posted for everyone unless the channel blocks NotSoBot (it's meant to be shared, like Quote)
 export default class EditMediaCommand extends BaseContextMenuMessageCommand {
   metadata = {
     id: Formatter.Commands.MediaAIVEdit.COMMAND_ID,
@@ -60,7 +60,7 @@ export default class EditMediaCommand extends BaseContextMenuMessageCommand {
   }
 
   async run(context: Interaction.InteractionContext, args: EditMediaCommandArgs) {
-    if (await canLaunchEditorHere(context)) {
+    if (canLaunchEditorHere(context)) {
       // a launch discord refuses answers with the web editor's link instead
       await launchEditor(context, {surface: 'edit_media', mediaUrl: args.media!.url});
       return;

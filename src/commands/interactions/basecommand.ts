@@ -201,10 +201,11 @@ async function findBlockedUserInstallRun(context: Interaction.InteractionContext
     context.isBotPresent &&
     !context.user.isClientOwner
   ) {
-    // a launch has less time, shared with its other checks (a modal command asking here keeps the usual wait: it
-    // decides whether a tag may be written, not whether a message goes up)
+    // a launch that hasn't answered yet has less time, shared with its other checks; once it has answered (e.g.
+    // `canAnnounce` checking after launch) it gets the usual wait. a modal command asking here keeps the usual wait:
+    // it decides whether a tag may be written, not whether a message goes up
     const launches = launchesActivity(context);
-    const wait = (launches) ? firstAnswerWaitLeft(context) : COMMAND_PERMISSIONS_WAIT;
+    const wait = (launches && !context.responded) ? firstAnswerWaitLeft(context) : COMMAND_PERMISSIONS_WAIT;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       fillApplicationCommandPermissions(context, guildId).catch(() => null),
@@ -231,15 +232,10 @@ export function isDecoyChannelRun(context: {channelId?: string | null, guildId?:
   return !!context.guildId && !!context.channelId && !!DecoyStore.getByChannel(context.channelId);
 }
 
-// whether Edit Media/Edit Avatar offer "Open editor": who can use the editor yet, and not where NotSoBot is turned off
-// or the decoy channel (an activity posts that it started, for everyone). the launcher's own gate (`launchRefusal`, an
-// App Channel bound to NotSoBot too: it already shows the activity beside its chat), with their menu instead of its
-// refusal
-export async function canLaunchEditorHere(context: Interaction.InteractionContext): Promise<boolean> {
-  if (launchRefusal(context, 'edit_media')) {
-    return false;
-  }
-  return !(await isBlockedUserInstallRun(context));
+// whether Edit Media/Edit Avatar offer "Open editor": who can use the editor yet, and not in an App Channel bound
+// to NotSoBot or the decoy channel. Channels where NotSoBot is turned off still launch quietly (no launch message)
+export function canLaunchEditorHere(context: Interaction.InteractionContext): boolean {
+  return !launchRefusal(context, 'edit_media');
 }
 
 // A launch command that ends up answering with text from one of the shared hooks instead (its ratelimit, a run error,

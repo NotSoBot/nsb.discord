@@ -277,6 +277,7 @@ export namespace RestOptions {
     name?: string | null,
     // `PostGalleryTypes` for members without their own, null: gallery
     postGallery?: PostGalleryTypes | null,
+    channelPrefix?: {channel_id: string, action: 'add' | 'remove' | 'set' | 'reset', prefix?: string},
     // which of the server's discord command permissions (Integrations) prefix commands follow, null resets it to COMMANDS
     prefixCommandPermissions?: GuildPrefixCommandPermissions | null,
     prefixes?: Array<string>,
@@ -567,6 +568,12 @@ export namespace RestOptions {
     before?: string,
     limit?: number,
     status?: ReportStatuses,
+  }
+
+  export interface GuildReportDeliveryCheckpoint {
+    dm?: 'sent' | 'failed' | 'muted',
+    thread?: string,
+    complete?: boolean,
   }
 
   export interface CreateGuildReportMessage {
@@ -3002,6 +3009,7 @@ export namespace RestOptions {
   }
 
   export interface UtilitiesFetchMedia extends MediaUploadBaseOptions {
+    binary?: boolean,
     signal?: AbortSignal,
     downloadQuality?: string,
     locale?: string,
@@ -3243,6 +3251,7 @@ export namespace RestResponsesRaw {
   // one media of a `FileResponse` (or a code run's output)
   export interface FileResponseItem {
     file: {
+      binary?: {job_id: string, index: number},
       filename: string,
       filename_base: string,
       filename_safe: string,
@@ -3519,9 +3528,10 @@ export namespace RestResponsesRaw {
 
   export type PostGuildTimedBanLifted = TimedBan;
 
-  // false when someone (another cluster, the live event or a catch-up) already delivered it
   export interface PostGuildReportMessageDelivered {
     claimed: boolean,
+    // Absent on pre-lease APIs.
+    delivery?: {token: string, dm?: RestOptions.GuildReportDeliveryCheckpoint['dm'], threads: string[]},
   }
 
   // replies no cluster delivered in the last 15 minutes, oldest first (100 at most), each like its
@@ -5052,6 +5062,7 @@ export namespace RestResponsesRaw {
       ban_clean: number,
       moderation_dm_disabled: number,
       music_dj_role_id: string | null,
+      channel_prefixes?: Record<string, Array<string>>,
       prefix_command_permissions: number,
       rules_admin_bypass: boolean,
       warnings_actions: Array<GuildWarningAction>,

@@ -11,9 +11,7 @@ import {
   answersItselfFirst,
   firstAnswerWaitLeft,
   haveInteractionChecksPassed,
-  isBlockedUserInstallRun,
   keepFollowUpsPrivate,
-  launchesActivity,
   markChecksIncomplete,
 } from './commands/interactions/basecommand';
 import { GuildRuleActions, GuildWarningAutoTriggers } from './constants';
@@ -134,9 +132,9 @@ async function deferEarly(context: Interaction.InteractionContext): Promise<void
 
 
 // A command that answers by itself first (a modal, an activity launch: nothing may defer it) has discord's 3 seconds
-// for all of it. What its checks read (the user, their settings, the server's, its command permissions) is asked for
-// all at once and waited on for `FIRST_ANSWER_CHECKS_WAIT` in all: on a cold cache with a slow api each of those used to
-// be waited on in turn (5 seconds for one alone), and neither the launch nor its fallback reply made it. What came in
+// for all of it. What its checks read before answering (the user, their settings, the server's) is asked for all at
+// once and waited on for `FIRST_ANSWER_CHECKS_WAIT` in all: on a cold cache with a slow api each of those used to be
+// waited on in turn (5 seconds for one alone), and neither the launch nor its fallback reply made it. What came in
 // time is in the stores after this, the checks go on with that
 async function loadFirstAnswerChecks(context: Interaction.InteractionContext): Promise<void> {
   const loads: Array<Promise<unknown>> = [
@@ -146,11 +144,6 @@ async function loadFirstAnswerChecks(context: Interaction.InteractionContext): P
   const target = getDiscordCommunityTarget(context);
   if (target) {
     loads.push(CommunitySettingsStore.getOrFetch(context, target.serverId, {kind: target.kind}));
-  }
-  if (context.guildId && launchesActivity(context)) {
-    // the server's command permissions (a user-install run where the server turned NotSoBot off): a launch asks in
-    // its `run`, started here so its wait is this one (a modal never asks, it's private as it is)
-    loads.push(isBlockedUserInstallRun(context));
   }
   let timeout: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([

@@ -40,7 +40,7 @@ export default class EditAvatarCommand extends BaseContextMenuUserCommand {
   async run(context: Interaction.InteractionContext, args: ContextMenuUserArgs) {
     const user = args.member || args.user;
     const url = user.avatarUrlFormat(null, {size: 1024});
-    if (await canLaunchEditorHere(context)) {
+    if (canLaunchEditorHere(context)) {
       await launchEditor(context, {surface: 'edit_avatar', mediaUrl: url});
       return;
     }

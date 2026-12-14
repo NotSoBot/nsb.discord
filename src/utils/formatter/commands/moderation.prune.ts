@@ -183,7 +183,7 @@ export async function createMessage(
   const canBulkDelete = !context.inDm && (!cachedChannel || cachedChannel.can(Permissions.MANAGE_MESSAGES));
   // `from` also takes our responses to their commands, the id of the command use each one was taken for
   const commandIds = new Map<string, string>();
-  const prefixes = (args.from && args.from.length) ? await getCommandPrefixes(context) : null;
+  const prefixes = (args.from && args.from.length) ? await getCommandPrefixes(context, channelId) : null;
   const isMatch = (message: Structures.Message) => {
     if (options.filter && !options.filter(message)) {
       return false;
@@ -627,9 +627,10 @@ export function formatPruneFilters(
   ], true);
 }
 
-// mention prefixes plus the server's custom prefixes (or the defaults)
+// Use the channel being pruned, which can differ from the one the command ran in.
 export async function getCommandPrefixes(
   context: Command.Context | Interaction.InteractionContext,
+  channelId = context.channelId,
 ): Promise<Array<string>> {
   const { commandClient } = context;
   if (!commandClient) {
@@ -637,8 +638,9 @@ export async function getCommandPrefixes(
   }
   const prefixes: Array<string> = Array.from(commandClient.prefixes.mention);
   const settings = (context.guildId) ? await CommunitySettingsStore.getOrFetch(context, context.guildId) : null;
-  if (settings && settings.prefixes.length) {
-    prefixes.push(...settings.prefixes.map(({prefix}) => prefix));
+  const custom = settings?.prefixesFor(channelId);
+  if (custom?.length) {
+    prefixes.push(...custom);
   } else {
     prefixes.push(...commandClient.prefixes.custom);
   }

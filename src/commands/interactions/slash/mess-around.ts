@@ -46,8 +46,8 @@ export default class MessAroundCommand extends BaseSlashCommand {
   }
 
   async run(context: Interaction.InteractionContext) {
-    // the gate: who the activity's open to, an App Channel bound to NotSoBot (it's already open inline), the decoy
-    // channel and a channel the server turned NotSoBot off in (an activity would post that it started)
+    // the gate: who the activity's open to, an App Channel bound to NotSoBot (it's already open inline), and the decoy
+    // channel (channels where NotSoBot is turned off still launch quietly with no launch message)
     if (await refuseCommandLaunch(context, 'entry_point')) {
       return;
     }

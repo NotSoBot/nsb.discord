@@ -1573,15 +1573,35 @@ export async function fetchJob(
   context: RequestContext,
   jobId: string,
   signal?: AbortSignal,
+  waitSeconds?: number,
+  binary = false,
 ): Promise<RestResponsesRaw.JobResponse> {
   const params = {jobId};
   return request(context, {
+    headers: binary ? {'x-job-delivery': 'binary'} : undefined,
+    query: waitSeconds ? {wait: waitSeconds} : undefined,
     signal,
     route: {
       method: HTTPMethods.GET,
       path: Api.JOB,
       params,
     },
+  });
+}
+
+
+export async function fetchJobFile(
+  context: RequestContext, jobId: string, index: number, signal: AbortSignal,
+): Promise<Response> {
+  if (!/^[a-zA-Z0-9_-]+$/.test(jobId) || !Number.isSafeInteger(index) || index < 0) {
+    throw new Error('Invalid job file reference');
+  }
+  return request(context, {
+    dataOnly: false,
+    headers: {'accept-encoding': 'identity'},
+    redirect: 'error',
+    signal,
+    route: {method: HTTPMethods.GET, path: Api.JOB_FILE, params: {jobId, index}},
   });
 }
 
@@ -2748,10 +2768,13 @@ export async function postCommunityReportMessageDelivered(
   communityId: string,
   reportId: string,
   messageId: string,
+  token: string,
+  checkpoint?: RestOptions.GuildReportDeliveryCheckpoint,
 ): Promise<RestResponsesRaw.PostGuildReportMessageDelivered> {
   return request(context, {
+    body: {token, ...checkpoint},
     route: {
-      method: HTTPMethods.POST,
+      method: checkpoint ? HTTPMethods.PATCH : HTTPMethods.POST,
       path: Api.COMMUNITY_DISCORD_REPORT_MESSAGE_DELIVERED,
       params: {communityId, messageId, reportId},
     },
@@ -17165,6 +17188,7 @@ export async function utilitiesFetchMedia(
     url: options.url,
   };
   return request(context, {
+    headers: options.binary ? {'x-job-delivery': 'binary'} : undefined,
     query,
     signal: options.signal,
     route: {

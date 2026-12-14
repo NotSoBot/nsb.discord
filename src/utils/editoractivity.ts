@@ -11,7 +11,7 @@ import DecoyStore from '../stores/decoys';
 import UserStore from '../stores/users';
 import UserSettingsStore from '../stores/usersettings';
 // a cycle (basecommand imports this module), fine for a function only called at runtime, never copied at load
-import { areChecksIncomplete, isBlockedUserInstallRun, isDecoyChannelRun, isPrivateRun } from '../commands/interactions/basecommand';
+import { areChecksIncomplete, isDecoyChannelRun, isPrivateRun } from '../commands/interactions/basecommand';
 import { log } from '../log';
 import { captureError } from '../sentry';
 
@@ -247,15 +247,12 @@ async function answerRefusal(context: LaunchContext, surface: EditorLaunchSurfac
   await replyPrivately(context, translate(familyOf(surface).refusals[refusal]), refusal !== 'already_open');
 }
 
-// A launch command's gate (`/editor`, `/games play`, the Launch entry point): true when it was refused and answered,
-// nothing's left for the command to do. On top of `launchRefusal`, a channel the server turned NotSoBot off in for a
-// user-install run (an activity would post that it started): that one waits, on what the command's checks already
-// started and for no longer than they had left (`isBlockedUserInstallRun`), owners skip it without waiting
+// A launch command's gate (`/editor`, `/mess-around`, `/games play`, the Launch entry point): true when it was refused
+// and answered, nothing's left for the command to do. Channels where the server turned NotSoBot off (Discord command
+// permissions or server rules) still launch and stay quiet (`canAnnounce` posts no launch message); only the decoy
+// channel, an App Channel bound to NotSoBot, and a locked editor are refused
 export async function refuseCommandLaunch(context: Interaction.InteractionContext, surface: EditorLaunchSurface): Promise<boolean> {
-  let refusal = launchRefusal(context, surface);
-  if (!refusal && await isBlockedUserInstallRun(context)) {
-    refusal = 'channel_turned_off';
-  }
+  const refusal = launchRefusal(context, surface);
   if (!refusal) {
     return false;
   }
@@ -451,10 +448,11 @@ async function storeLaunch(
 
 const THREAD_TYPES: Array<number> = [ChannelTypes.GUILD_NEWS_THREAD, ChannelTypes.GUILD_PUBLIC_THREAD, ChannelTypes.GUILD_PRIVATE_THREAD];
 
-// The server's Discord command permissions (Server Settings > Integrations) for the command the launch message names:
-// whether NotSoBot, or that command, is turned off in this channel for whoever launched. Discord only applies them to
-// the slash command that was run, never to a press, and never to `/editor` when it was Edit Media or the Launch entry
-// point that ran. Asked after the launch, when waiting costs nothing. What can't be worked out counts as turned off
+// The server's Discord command permissions (Server Settings > Integrations) for the command the launch message names
+// (and the invoked command on a user-install run): whether NotSoBot, or that command, is turned off in this channel
+// for whoever launched. Discord only applies them to a guild-install command that was run, never to a user-install
+// run, a press, or `/editor` when Edit Media or the Launch entry point ran. Asked after the launch, when waiting costs
+// nothing. What can't be worked out counts as turned off
 async function isCommandTurnedOffHere(context: LaunchContext, family: LaunchFamilyInfo): Promise<boolean> {
   const { guildId, member } = context;
   if (!guildId || !member || !context.isBotPresent || context.user.isClientOwner) {
@@ -463,13 +461,13 @@ async function isCommandTurnedOffHere(context: LaunchContext, family: LaunchFami
   }
   const [ topLevelName ] = family.commandName.split(' ');
   const commandId = slashCommandId(context, topLevelName);
-  if (context instanceof Interaction.InteractionContext) {
-    const data = context.interaction.data as Structures.InteractionDataApplicationCommand | undefined;
-    if (commandId && data && data.id === commandId) {
-      // the named command is the one that ran: discord applied them itself, or the run's own checks did for a
-      // user-install run (`isPrivateRun`)
-      return false;
-    }
+  const invokedId = (context instanceof Interaction.InteractionContext)
+    ? ((context.interaction.data as Structures.InteractionDataApplicationCommand | undefined)?.id || null)
+    : null;
+  const isGuildInstallRun = context instanceof Interaction.InteractionContext && context.isFromGuildInstall;
+  if (isGuildInstallRun && commandId && invokedId === commandId) {
+    // the named command is the one that ran through the guild install: discord applied them itself
+    return false;
   }
   const channel = context.channel;
   if (!channel) {
@@ -483,6 +481,9 @@ async function isCommandTurnedOffHere(context: LaunchContext, family: LaunchFami
     return !wasApplicationCommandPermissionsFetchRefused(guildId);
   }
   if (loaded === null) {
+    return true;
+  }
+  if (invokedId && !isGuildInstallRun && !context.client.applicationCommandPermissions.isAllowed(guildId, [invokedId], channel, member)) {
     return true;
   }
   return !context.client.applicationCommandPermissions.isAllowed(guildId, (commandId) ? [commandId] : [], channel, member);
@@ -504,7 +505,7 @@ function isQuietLaunchChannel(context: LaunchContext): boolean {
 }
 
 // Whether the launch message goes up at all, by the same rules that keep the bot's replies private: never where NotSoBot
-// is turned off or the decoy channel (`/editor` doesn't launch there anyway), not for someone whose setting is private
+// is turned off (by server rules or command permissions) or the decoy channel, not for someone whose setting is private
 // replies (a message only they'd see is pointless), and not where they can't post themselves (a follow-up would post
 // where they couldn't). The permissions are the interaction's own, worked out by Discord for this channel. The launch
 // already answered, so everything here can wait on the api, and whatever can't be found out means nothing is posted
@@ -519,7 +520,7 @@ async function canAnnounce(context: LaunchContext, surface: EditorLaunchSurface)
   }
   if (context instanceof Interaction.InteractionContext) {
     // (a launch's checks only wait a moment on the api: one that couldn't be made in time means nothing is posted)
-    if (areChecksIncomplete(context) || await isPrivateRun(context)) {
+    if (areChecksIncomplete(context) || await isPrivateRun(context) || areChecksIncomplete(context)) {
       return false;
     }
   } else {

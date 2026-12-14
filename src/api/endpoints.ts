@@ -208,6 +208,8 @@ export const Api = Object.freeze({
 
   JOB:
     '/jobs/:jobId',
+  JOB_FILE:
+    '/jobs/:jobId/files/:index',
 
   MEDIA_AIV_MANIPULATION_AUDIO_NOISE:
     '/media/aiv/manipulation/audio/noise',

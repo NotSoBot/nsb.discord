@@ -653,8 +653,8 @@ function getAISituation(
         situation.manage_server = member.canManageGuild;
       }
       const settings = CommunitySettingsStore.getByDiscordId(context.guildId);
-      const prefixes = (settings && settings.prefixes.length) ? settings.prefixes.map(({prefix}) => prefix) : DEFAULT_PREFIXES;
-      situation.prefixes = prefixes.slice(0, 10);
+      const prefixes = settings?.prefixesFor(context.channelId);
+      situation.prefixes = prefixes?.length ? prefixes.slice(0, 10) : DEFAULT_PREFIXES.slice();
       if (member) {
         situation.music_dj = canControlMusic(member);
         const voiceState = member.voiceState;

@@ -29,7 +29,8 @@
   "scripts": {
     "build": "tsc",
     "launch": "node --env-file-if-exists=.env ./lib/run",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "test": "npm run build && node --test tests/*.test.mjs"
   },
   "repository": {
     "type": "git",

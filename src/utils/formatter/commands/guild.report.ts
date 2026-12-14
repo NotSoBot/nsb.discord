@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { ClusterClient, Collections, Command, Interaction, ShardClient, Structures } from 'detritus-client';
 import {
   DiscordAbortCodes,
@@ -18,6 +19,7 @@ import {
   Markup,
 } from 'detritus-client/lib/utils';
 import { Endpoints as DiscordEndpoints } from 'detritus-client-rest';
+import { Timers } from 'detritus-utils';
 
 import {
   createGuildReport,
@@ -34,7 +36,7 @@ import {
 import { Domains } from '../../../api/endpoints';
 import { getApiError, getApiErrorTranslationKey } from '../../../api/errors';
 import { CommunitySettingsLogger } from '../../../api/structures/communitysettings';
-import { RestResponsesRaw } from '../../../api/types';
+import { RestOptions, RestResponsesRaw } from '../../../api/types';
 import GuildLoggingListener from '../../../listeners/guildlogging';
 import { log } from '../../../log';
 import CommunitySettingsStore from '../../../stores/communitysettings';
@@ -136,14 +138,16 @@ const reportUpdateWorkers = new Map<string, {wake: () => void}>();
 // a reply's snapshot or a press's PATCH answer that's older than one already queued or drawn used to be drawn over it
 const newestReports = new Collections.BaseCollection<string, RestResponsesRaw.GuildReport>({expire: 60 * 60 * 1000});
 
-// `report`, or the newer snapshot already seen of it (an equal version is taken, reply counts change without a bump). An
-// old api without `version` is always taken
+// Replies can arrive out of order without bumping the version. At equal versions prefer the larger reply count.
 function getNewestReport(report: RestResponsesRaw.GuildReport): RestResponsesRaw.GuildReport {
   if (typeof(report.version) !== 'number') {
     return report;
   }
   const newest = newestReports.get(report.id);
-  if (newest && typeof(newest.version) === 'number' && report.version < newest.version) {
+  if (newest && typeof(newest.version) === 'number' && (
+    report.version < newest.version ||
+    (report.version === newest.version && (report.replies ?? 0) < (newest.replies ?? 0))
+  )) {
     return newest;
   }
   newestReports.set(report.id, report);
@@ -990,65 +994,103 @@ function queueReporterNotice(shard: ShardClient, report: RestResponsesRaw.GuildR
 }
 
 
+// Retry API requests with the same lease token. Discord sends are never inside this retry loop.
+async function retryReportRequest<T>(request: () => Promise<T>): Promise<T> {
+  const delays = [1000, 5000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request();
+    } catch(error) {
+      const status = error?.response?.statusCode;
+      if (attempt >= delays.length || (400 <= status && status < 500 && status !== 429 && status !== 408)) {
+        throw error;
+      }
+      await Timers.sleep(delays[attempt]);
+    }
+  }
+}
+
+// Older APIs without a claim route can only deduplicate replays in this process.
+const deliveredReportReplies = new Collections.BaseCollection<string, boolean>({expire: 15 * 60 * 1000});
+
 // a reply on a report from either side (the bot's Respond buttons or the dashboard). a moderator's is DMed to the reporter
 // as "the moderators", then either side's goes in the report's thread on each of its logger messages
 export async function onGuildReportMessageCreate(cluster: ClusterClient, payload: RedisPayloads.GuildReportMessageCreate): Promise<void> {
   const { message, report } = payload;
   const shard = shardForGuild(cluster, report.guild_id);
-  // TODO: remove once replies are reaching Discord, a trace of each step (`[guild report reply]` to grep for)
-  const trace = (step: string) => log.info(`[guild report reply] ${report.id}/${message.id} cluster ${cluster.clusterId}: ${step}`);
-  trace(`received (author ${message.author}, shard ${(shard) ? shard.shardId : 'not on this cluster'}, ${payload.log_messages.length} log messages, content ${(message.content) ? 'yes' : 'no'})`);
-  if (!shard || !message.content) {
+  if (!shard || !message.content || deliveredReportReplies.has(message.id)) {
     return;
   }
-  // claimed first: the live event and a restarted cluster's catch-up (`deliverUndeliveredGuildReportMessages`) can't both
-  // DM it and post it in the thread. An old api without the route (or a blip) delivers like before
+  const token = randomBytes(16).toString('hex');
+  const request = (checkpoint?: RestOptions.GuildReportDeliveryCheckpoint) => retryReportRequest(() =>
+    postGuildReportMessageDelivered({client: shard}, report.guild_id, report.id, message.id, token, checkpoint));
+  let delivery: RestResponsesRaw.PostGuildReportMessageDelivered['delivery'];
   try {
-    const { claimed } = await postGuildReportMessageDelivered({client: shard}, report.guild_id, report.id, message.id);
-    if (!claimed) {
-      trace('already delivered');
+    const result = await request();
+    if (!result.claimed) {
       return;
     }
+    delivery = result.delivery;
   } catch(error) {
-    trace(`claim failed (${(error && (error.code ?? error.message)) || error}), delivering anyway`);
+    // A coded 404 (unknown report or server) is a rejection, not a missing route.
+    if (error?.response?.statusCode !== 404 || (await getApiError(error))?.code) {
+      throw error;
+    }
+    log.warn(`Missing delivery claim route for guild report ${report.id}'s reply ${message.id}`);
   }
+  // Also guard against mixed API versions during a rollout, when one concurrent claim saw a missing route.
+  if (deliveredReportReplies.has(message.id)) {
+    return;
+  }
+  // Only legacy claims are terminal before delivery. A retry must be able to resume partial progress.
+  if (!delivery) deliveredReportReplies.set(message.id, true);
+  const checkpoint = async (progress: RestOptions.GuildReportDeliveryCheckpoint) => {
+    if (delivery && !(await request(progress)).claimed) {
+      throw new Error(`Lost delivery lease for guild report reply ${message.id}`);
+    }
+  };
   // the report's messages show whether it's waiting on the moderators, which every reply changes. first and through the
   // server's queue: drawn after the DM and thread posts (seconds), it went over a status pressed meanwhile with this older one
   queueGuildReportRedraw(shard, {created: Date.now(), log_messages: payload.log_messages, moderator_id: '', report}, {
     delay: 0,
     repliesOnly: true,
   });
-  // why the reporter wasn't DMed the moderators' reply, noted in the thread
-  let dmNote: null | 'failed' | 'muted' = null;
-  if (message.author === 'moderator' && report.reporter_muted) {
-    dmNote = 'muted';
-    trace('dm skipped, the reporter muted it');
-  } else if (message.author === 'moderator') {
-    try {
-      await sendReporterDm(shard, report, message);
-      trace('dm sent');
-    } catch(error) {
-      dmNote = 'failed';
-      trace(`dm failed (${error.code ?? error.message})`);
-      if (error.code !== DiscordAbortCodes.INVALID_MESSAGE_SEND_USER) {
-        log.error(`Failed to DM guild report ${report.id}'s reply ${message.id} to ${report.user_id}`, error);
+  let dm = delivery?.dm;
+  let retryDm = false;
+  if (message.author === 'moderator' && !dm) {
+    if (report.reporter_muted) {
+      dm = 'muted';
+    } else {
+      try {
+        await sendReporterDm(shard, report, message);
+        dm = 'sent';
+      } catch(error) {
+        dm = 'failed';
+        if (error.code !== DiscordAbortCodes.INVALID_MESSAGE_SEND_USER) {
+          retryDm = true;
+          log.error(`Failed to DM guild report ${report.id}'s reply ${message.id} to ${report.user_id}`, error);
+        }
       }
     }
+    if (!retryDm) await checkpoint({dm});
   }
-  await postReportThreadMessages(shard, payload, dmNote);
-  trace('thread posts done');
+  const pending = payload.log_messages.filter(log => !delivery?.threads.includes(log.message_id));
+  const posted = await postReportThreadMessages(shard, {...payload, log_messages: pending},
+    dm === 'sent' ? null : dm ?? null, checkpoint);
+  if (posted && !retryDm) {
+    await checkpoint({complete: true});
+    deliveredReportReplies.set(message.id, true);
+  }
 }
 
 
-// once a cluster's ready after starting: replies whose event came while it was down (a restart, a crash) are delivered,
-// oldest first. The api keeps unclaimed ones for 15 minutes, each is claimed before it goes (another cluster's catch-up or
-// the live event can't send it too)
+// Recovery is oldest first within the API's 15-minute catch-up window.
 export async function deliverUndeliveredGuildReportMessages(cluster: ClusterClient): Promise<void> {
   const shard = cluster.shards.first();
   if (!shard) {
     return;
   }
-  const { messages } = await fetchGuildReportMessagesUndelivered({client: shard});
+  const { messages } = await retryReportRequest(() => fetchGuildReportMessagesUndelivered({client: shard}));
   for (let payload of messages) {
     if (!shardForGuild(cluster, payload.report.guild_id)) {
       continue;
@@ -1070,7 +1112,9 @@ async function sendReporterDm(
   const { display, translator } = await fetchDmSettings(shard, report.user_id);
   const guild = shard.guilds.get(report.guild_id);
   const channel = await shard.rest.createDm({recipientId: report.user_id});
-  await shard.rest.createMessage(channel.id, createReporterDm(translator, display, report, (guild) ? guild.name : null, message));
+  const options = createReporterDm(translator, display, report, (guild) ? guild.name : null, message);
+  // A worker can die after Discord accepted the DM but before its checkpoint committed.
+  await shard.rest.createMessage(channel.id, message ? {...options, nonce: message.id, enforceNonce: true} : options);
 }
 
 
@@ -1183,30 +1227,31 @@ async function postReportThreadMessages(
   shard: ShardClient,
   payload: RedisPayloads.GuildReportMessageCreate,
   dmNote: null | 'failed' | 'muted',
-): Promise<void> {
+  checkpoint: (progress: RestOptions.GuildReportDeliveryCheckpoint) => Promise<void>,
+): Promise<boolean> {
   const { report } = payload;
-  // TODO: remove with the trace in `onGuildReportMessageCreate`
-  const trace = (step: string) => log.info(`[guild report reply] ${report.id}/${payload.message.id}: ${step}`);
   if (!payload.log_messages.length) {
-    trace('no log messages saved on the report, no thread');
-    return;
+    return true;
   }
   const settings = await CommunitySettingsStore.getOrFetch({client: shard}, report.guild_id);
   if (!settings) {
-    trace('no guild settings, no thread');
-    return;
+    return false;
   }
   const componentsV2 = !!settings.settings && (settings.settings.responseDisplay ?? GuildSettingsResponseDisplayTypes.DEFAULT) === GuildSettingsResponseDisplayTypes.DEFAULT;
   const translator = getReportLogTranslator(shard, report.guild_id);
   const target = await fetchUser(shard, report.target_id);
   // "Report 1300000000000000404: username", the id first so a long username can't truncate it away
   const threadName = truncate(`${translator.translate('guild_report_log.title')} ${report.id}: ${(target) ? target.username : report.target_id}`, 100);
+  let posted = true;
+  const completed = new Set<string>();
   for (let logMessage of payload.log_messages) {
+    if (completed.has(logMessage.message_id)) continue;
     const logger = settings.loggers.find((logger) => {
       return logger.type === GuildLoggerTypes.REPORTS && logger.webhookId === logMessage.webhook_id;
     });
     if (!logger || !logger.webhookId || !logger.webhookToken) {
-      trace(`no reports logger with webhook ${logMessage.webhook_id} anymore, skipped ${logMessage.message_id}`);
+      // Settings can lag behind the log message. Retry within the catch-up window.
+      posted = false;
       continue;
     }
     const create = (inThread: boolean) => {
@@ -1214,16 +1259,21 @@ async function postReportThreadMessages(
       const reportUrl = (inThread) ? null : DiscordEndpoints.Routes.URL + DiscordEndpoints.Routes.MESSAGE(report.guild_id, logMessage.channel_id, logMessage.message_id);
       return createReportThreadMessage(translator, payload, dmNote, componentsV2, reportUrl);
     };
+    // Renew and fence a worker that stalled during settings lookup or a previous send.
+    await checkpoint({});
     try {
       await executeInReportThread(shard, logger, logMessage, threadName, create);
-      trace(`posted for ${logMessage.message_id}`);
     } catch(error) {
-      trace(`posting for ${logMessage.message_id} failed (${error.code ?? error.message})`);
       if (error.code !== DiscordAbortCodes.UNKNOWN_MESSAGE && error.code !== DiscordAbortCodes.UNKNOWN_WEBHOOK) {
         log.error(`Guild Report ${report.id} failed to post its reply ${payload.message.id} for ${report.guild_id}`, error);
+        posted = false;
+        continue;
       }
     }
+    await checkpoint({thread: logMessage.message_id});
+    completed.add(logMessage.message_id);
   }
+  return posted;
 }
 
 async function executeInReportThread(
