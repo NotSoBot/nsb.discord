@@ -8,6 +8,8 @@ import { BaseInteractionCommandOption } from '../../basecommand';
 
 
 export interface CommandArgs {
+  appealable?: boolean,
+  appealwait?: number,
   clean?: number,
   duration?: number,
   reason?: string,
@@ -51,6 +53,8 @@ export class ModerationBanCommand extends BaseInteractionCommandOption {
           required: true,
           value: Parameters.Slash.banPayload({limit: Formatter.Commands.ModerationBan.MAX_USERS}),
         },
+        {name: 'appealable', description: 'Allow appeals for this ban when the server accepts them', type: Boolean},
+        {name: 'appealwait', description: 'Override the appeal wait (e.g. 14 days, maximum 365 days)', value: Parameters.secondsWithOptions({float: false})},
         {name: 'reason', description: 'Reason (shown in the Audit Log)', ...I18n.optionLocalizations('commands.moderation.ban.reason')},
         {
           name: 'clean',
@@ -81,6 +85,8 @@ export class ModerationBanCommand extends BaseInteractionCommandOption {
 
   async run(context: Interaction.InteractionContext, args: CommandArgs) {
     return Formatter.Commands.ModerationBan.createMessage(context, {
+      appealable: args.appealable,
+      appealwait: args.appealwait,
       clean: args.clean,
       duration: args.duration,
       payload: {...args.users, text: args.reason || ''},

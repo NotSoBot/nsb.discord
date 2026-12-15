@@ -425,7 +425,7 @@ class CommunitySettingsStore extends Store<string, CommunitySettings> {
     this.pruned.set(guildId, Date.now());
 
     const autoRules = settings.warningsAuto || [];
-    const channelIds = new Set(Object.keys(settings.channelPrefixes));
+    const channelIds = new Set<string>();
     const roleIds = new Set<string>();
     for (let rule of settings.rules.toArray()) {
       switch (rule.targetType) {

@@ -4,6 +4,7 @@ import { Permissions } from 'detritus-client/lib/constants';
 import { CommandCategories, StatusEmojis } from '../../../constants';
 import { Formatter, I18n, Parameters, displayReply } from '../../../utils';
 
+import { parseAppealable } from '../../../utils/banappeals';
 import { BaseCommand } from '../basecommand';
 
 
@@ -19,6 +20,8 @@ export default class BanCommand extends BaseCommand {
 
       aliases: ['hackban'],
       args: [
+        {name: 'appealable', type: parseAppealable},
+        {name: 'appealwait', type: Parameters.secondsWithOptions({float: false})},
         // the server's setting without it
         {name: 'clean', type: (value: string, context: Command.Context) => Parameters.seconds(value, false, context)},
         // the bot unbans them once it's over
@@ -39,7 +42,7 @@ export default class BanCommand extends BaseCommand {
           `${COMMAND_NAME} <@300505364032389122> for 2 hours cause spamming`,
         ],
         id: Formatter.Commands.ModerationBan.COMMAND_ID,
-        usage: '...?<user:id|mention> (<duration>) <reason:string> (-clean <days>) (-for <duration>)',
+        usage: '...?<user:id|mention> (<duration>) <reason:string> (-clean <days>) (-for <duration>) (-appealable true|false) (-appealwait <duration>)',
       },
       permissionsClient: [Permissions.BAN_MEMBERS],
       permissions: [Permissions.BAN_MEMBERS],

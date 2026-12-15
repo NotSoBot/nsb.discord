@@ -150,11 +150,10 @@ export default class HelpPermissionsCheckCommand extends BaseSlashCommand {
       }
 
       const settings = (guild) ? await CommunitySettingsStore.getOrFetch(context, guild.id) : null;
-      const prefixes = settings?.prefixesFor(context.channelId);
-      if (prefixes?.length) {
+      if (settings && settings.prefixes.length) {
         description.push(`-> ${translate('permcheck.custom_prefixes')}`);
-        for (const prefix of prefixes) {
-          description.push(`--> ${Markup.codestring(prefix)}`);
+        for (let [x, item] of settings.prefixes) {
+          description.push(`--> ${Markup.codestring(item.prefix)}`);
         }
       } else {
         description.push(`-> ${translate('permcheck.default_prefix')}: \`.\``);

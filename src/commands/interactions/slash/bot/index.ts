@@ -4,6 +4,7 @@ import { I18n } from '../../../../utils';
 
 import { BaseSlashCommand } from '../../basecommand';
 
+import { BotAppealCommand } from './appeal';
 import { BotInviteCommand } from './invite';
 import { BotMemoryUsageCommand } from './memory-usage';
 import { BotReportCommand } from './report';
@@ -31,6 +32,7 @@ export default class BotGroupCommand extends BaseSlashCommand {
   constructor() {
     super({
       options: [
+        new BotAppealCommand(),
         new BotInviteCommand(),
         new BotMemoryUsageCommand(),
         new BotReportCommand(),

@@ -36,6 +36,7 @@ import { ClusterStartupStage, setClusterStartup } from './utils/clusterstartup';
 import { bindDownloadDelivery } from './utils/downloaddeadline';
 import { installDnsCache } from './utils/dnscache';
 import { guardInteractionResponses } from './utils/interactiondeadline';
+import { bindJobProgressEdit } from './utils/jobprogress';
 
 
 import { setGlobalDispatcher, Agent } from 'undici';
@@ -304,6 +305,7 @@ const cluster = new ClusterClient('', {
   const restRequestCommandContexts = new WeakMap<object, SentryCommandContext>();
   cluster.on(ClientEvents.REST_REQUEST, ({request, restRequest}) => {
     bindDownloadDelivery(request, restRequest);
+    bindJobProgressEdit(restRequest);
     const context = getCommandContext();
     if (context) {
       restRequestCommandContexts.set(restRequest, context);

@@ -777,7 +777,7 @@ test('CommunitySettings: warningsAuto nested under discord.settings, editGuildSe
   }
 });
 
-test('channel prefixes override only the current channel, preserve mentions and track settings events', async t => {
+test('server prefix updates apply across channels and preserve mentions', async t => {
   resetStores();
   const { EventSpewer } = require('detritus-utils');
   const { Collections, CommandClient } = require('detritus-client');
@@ -805,72 +805,17 @@ test('channel prefixes override only the current channel, preserve mentions and 
     ...context, ...data, message: {content},
   });
   assert.equal((await match('!ping')).prefix, '!');
-  const update = channel_prefixes => events.emit('DISCORD_GUILD_SETTINGS_UPDATE', {
-    ...payload.discord, community_id: '101', settings: {...payload.discord.settings, channel_prefixes},
-  });
-  update({'303': ['?', '??']});
-  assert.equal(await match('!ping'), null);
-  assert.equal((await match('??ping')).prefix, '??');
+  assert.equal(await match('.ping'), null);
   assert.equal((await match('<@1> ping')).prefix, '<@1>');
   assert.equal((await match('!ping', {channelId: '404'})).prefix, '!');
   assert.equal((await match('.ping', {guildId: null})).prefix, '.');
   assert.equal((await match('.ping', {user: {bot: true}})).prefix, '.');
-  assert.deepEqual(await getCommandPrefixes(context, '404'), ['<@1>', '!']);
-  assert.deepEqual(await getCommandPrefixes(context), ['<@1>', '?', '??']);
+  assert.deepEqual(await getCommandPrefixes(context), ['<@1>', '!']);
   events.emit('GUILD_PREFIX_UPDATE', {id: '202', community_id: '101', prefixes: [{prefix: '$'}]});
-  assert.equal((await match('?ping')).prefix, '?');
-  assert.equal((await match('$ping', {channelId: '404'})).prefix, '$');
-  payload.discord.prefixes = [{prefix: '$'}];
-  update({});
+  assert.equal(await match('!ping'), null);
   assert.equal((await match('$ping')).prefix, '$');
-  assert.equal(await match('?ping'), null);
+  assert.equal((await match('$ping', {channelId: '404'})).prefix, '$');
+  assert.deepEqual(await getCommandPrefixes(context), ['<@1>', '$']);
   events.emit('GUILD_PREFIX_UPDATE', {id: '202', community_id: '101', prefixes: []});
   assert.equal((await match('.ping')).prefix, '.');
-});
-
-test('channel prefix commands require Manage Server and patch one channel, leaving server prefixes intact', async t => {
-  resetStores();
-  t.after(resetStores);
-  const { Permissions } = require('detritus-client/lib/constants');
-  const prefix = new (require('../lib/commands/prefixed/settings/prefixes.channel.js').default)({});
-  const slash = new (require('../lib/commands/interactions/slash/server/prefixes/channel.js').ServerPrefixesChannelCommand)();
-  assert.ok(prefix.aliases.includes('prefix channel'));
-  assert.equal(prefix.disableDm, true);
-  for (const command of [prefix, slash]) {
-    assert.deepEqual(command.permissions, [Permissions.MANAGE_GUILD]);
-    assert.equal(command.permissionsIgnoreClientOwner, false);
-  }
-
-  const i18n = require('../lib/utils/i18n');
-  t.mock.method(i18n, 'getTranslator', async () => i18n.getTranslatorForLanguage(i18n.Languages.ENGLISH));
-  t.mock.method(require('../lib/utils/tools'), 'displayReply', async (_, payload) => payload);
-  const payload = makeCommunityPayload('101', '202', 'guild');
-  payload.discord.prefixes = [{prefix: '!'}];
-  const settings = new CommunitySettings(payload);
-  CommunitySettingsStore.insert(settings);
-  t.mock.method(CommunitySettingsStore, 'getOrFetch', async () => settings);
-  const calls = [];
-  const client = makeMockRestClient(async ({route, body}) => {
-    assert.equal(route.method, 'PATCH');
-    assert.equal(route.path, '/communities/:communityId/discord');
-    calls.push(JSON.parse(JSON.stringify(body)));
-    const {action, prefix} = body.channel_prefix;
-    return {...payload.discord, settings: {channel_prefixes: action === 'reset' ? {} : {'303': [prefix]}}};
-  });
-  const context = {client, guildId: '202', channelId: '303'};
-  assert.match((await prefix.run(context, {})).title, /follows/);
-  for (const value of ['reset !', 'add', 'remove', 'list ?', '!'.repeat(129)]) {
-    assert.match((await prefix.run(context, {value})).description, /1–128/);
-  }
-  assert.equal(calls.length, 0);
-  const {parsed} = await prefix.getArgs({content: '?'}, context);
-  assert.match((await prefix.run(context, parsed)).title, /Custom/);
-  assert.deepEqual(settings.prefixesFor('303'), ['?']);
-  assert.deepEqual(settings.prefixesFor('404'), ['!']);
-  assert.match((await slash.run(context, {action: 'reset'})).title, /follows/);
-  assert.deepEqual(settings.prefixesFor('303'), ['!']);
-  assert.deepEqual(calls, [
-    {channel_prefix: {channel_id: '303', action: 'set', prefix: '?'}},
-    {channel_prefix: {channel_id: '303', action: 'reset'}},
-  ]);
 });

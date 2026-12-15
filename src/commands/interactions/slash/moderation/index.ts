@@ -4,6 +4,7 @@ import { I18n } from '../../../../utils';
 
 import { BaseSlashCommand } from '../../basecommand';
 
+import { ModerationAppealCommand } from './appeal';
 import { ModerationBanCommand } from './ban';
 import { ModerationCleanCommand } from './clean';
 import { ModerationKickCommand } from './kick';
@@ -35,6 +36,7 @@ export default class ModerationGroupCommand extends BaseSlashCommand {
   constructor() {
     super({
       options: [
+        new ModerationAppealCommand(),
         new ModerationBanCommand(),
         new ModerationCleanCommand(),
         new ModerationKickCommand(),

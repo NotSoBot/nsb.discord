@@ -736,7 +736,6 @@ import * as OwnerWarn from './owner.warn';
 import * as OwnerUploadCommands from './owner.upload.commands';
 
 import * as PrefixesAdd from './prefixes.add';
-import * as PrefixesChannel from './prefixes.channel';
 import * as PrefixesClear from './prefixes.clear';
 import * as PrefixesList from './prefixes.list';
 import * as PrefixesRemove from './prefixes.remove';
@@ -1631,7 +1630,6 @@ export {
   OwnerUploadCommands,
 
   PrefixesAdd,
-  PrefixesChannel,
   PrefixesClear,
   PrefixesList,
   PrefixesRemove,

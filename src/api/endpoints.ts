@@ -1429,6 +1429,7 @@ export const Api = Object.freeze({
     '/users/:userId/selected-media',
   USER_SELECTED_MEDIA_DELETE:
     '/users/:userId/selected-media/delete',
+  BAN_APPEALS: '/platforms/discord/ban-appeals/:kind',
   GUILD_TIMED_BANS:
     '/platforms/discord/guilds/:guildId/bans/timed',
   GUILD_TIMED_BANS_DELETE:

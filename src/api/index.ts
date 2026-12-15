@@ -736,7 +736,6 @@ export async function editGuildSettings(
     ['banClean', 'ban_clean'],
     ['disabledLoggerEvents', 'disabled_logger_events'],
     ['moderationDmDisabled', 'moderation_dm_disabled'],
-    ['channelPrefix', 'channel_prefix'],
     ['prefixCommandPermissions', 'prefix_command_permissions'],
     ['prefixes', 'prefixes'],
     ['rulesAdminBypass', 'rules_admin_bypass'],

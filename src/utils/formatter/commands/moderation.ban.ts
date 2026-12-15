@@ -4,19 +4,20 @@ import { ComponentContext, Markup } from 'detritus-client/lib/utils';
 
 import CommunitySettingsStore from '../../../stores/communitysettings';
 import { deleteGuildTimedBans, putGuildTimedBans } from '../../../api';
+import { BanOptions, postAppeal } from '../../../api/banappeals';
 import { getApiError } from '../../../api/errors';
 import { ApiErrorCodes, BAN_CLEAN_MAX, DateMomentLogFormat, EmbedColors, GuildModerationDmFlags, StatusEmojis } from '../../../constants';
 import { Translator, getGuildTranslator, getTranslator, getTranslatorForUser } from '../../i18n';
 import { DisplayPayload, DisplayReplyOptions, Parameters, createTimestampMomentFromGuild, displayReply, formatDuration, formatUserTag } from '../../../utils';
 
 
-export interface CommandArgsBefore {
+export interface CommandArgsBefore extends BanOptions {
   clean?: number,
   duration?: number,
   payload: Parameters.BanPayload | null,
 }
 
-export interface CommandArgs {
+export interface CommandArgs extends BanOptions {
   // seconds of their messages to delete, the server's `ban_clean` without it
   clean?: number,
   // seconds until the bot lifts the ban, a permanent ban without it
@@ -81,6 +82,9 @@ export async function createMessage(
 ) {
   const { language, translate } = await getTranslator(context);
   const { payload } = args;
+  if (args.appealwait != null && (!Number.isInteger(args.appealwait) || args.appealwait < 0 || args.appealwait > TIMED_BAN_MAX_DURATION)) {
+    return displayReply(context, {description: 'Appeal wait must be between 0 and 365 days.'}, options);
+  }
   if (payload.overLimit) {
     return displayReply(context, {description: `${StatusEmojis.WARNING} ${translate('moderation_ban.too_many_users', {max: MAX_USERS.toLocaleString(language)})}`}, options);
   }
@@ -184,10 +188,12 @@ export async function createMessage(
           // in their language (or the server's), not the moderator's
           const dm = await getTranslatorForUser(context, memberOrUser.id);
           const dmReason = (dm.language === auditTranslator.language) ? reason : createReason(dm);
+          const appeal = args.appealable !== false && CommunitySettingsStore.getByDiscordId(guild.id)?.discord?.settings.banAppealsEnabled;
           const message = await memberOrUser.createMessage([
             dm.translate('moderation_ban.you_have_been_banned_from', {guild: guild.id, name: Markup.escape.all(guild.name)}),
             '',
             dm.translate('moderation_ban.details', {reason: Markup.codeblock(dmReason)}),
+            ...(appeal ? [`Appeal by DM with \`/bot appeal server:${guild.id}\` or visit https://notsobot.com/dashboard/reports?tab=appeals`] : []),
           ].join('\n'));
           dms.set(memberOrUser.id, message);
         } catch(error) {
@@ -232,6 +238,23 @@ export async function createMessage(
 
   const display: DisplayPayload = {fields: []};
   display.color = EmbedColors.DEFAULT;
+  if (guildId && canEdit.length && (args.appealable != null || args.appealwait != null)) {
+    // Only apply overrides to bans Discord accepted. Don't report a ban failure if the policy write failed.
+    const failedOverrides: string[] = [];
+    for (const member of canEdit) {
+      try {
+        await postAppeal({client: context.client}, {
+          kind: 'event', event: 'override', guild_id: guildId, user_id: member.id,
+          appealable: args.appealable, wait_seconds: args.appealwait,
+        });
+      } catch {
+        failedOverrides.push(member.id);
+      }
+    }
+    if (failedOverrides.length) {
+      display.fields!.push({name: 'Banned, but appeal settings could not be saved', value: failedOverrides.join(', ')});
+    }
+  }
   {
     const description: Array<string> = [];
     if (canEdit.length) {

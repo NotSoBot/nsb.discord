@@ -277,7 +277,6 @@ export namespace RestOptions {
     name?: string | null,
     // `PostGalleryTypes` for members without their own, null: gallery
     postGallery?: PostGalleryTypes | null,
-    channelPrefix?: {channel_id: string, action: 'add' | 'remove' | 'set' | 'reset', prefix?: string},
     // which of the server's discord command permissions (Integrations) prefix commands follow, null resets it to COMMANDS
     prefixCommandPermissions?: GuildPrefixCommandPermissions | null,
     prefixes?: Array<string>,
@@ -5059,10 +5058,11 @@ export namespace RestResponsesRaw {
     prefixes: Array<GuildPrefix>,
     rules: Array<GuildRule>,
     settings: {
+      ban_appeals_enabled?: boolean,
+      ban_appeals_decay?: boolean,
       ban_clean: number,
       moderation_dm_disabled: number,
       music_dj_role_id: string | null,
-      channel_prefixes?: Record<string, Array<string>>,
       prefix_command_permissions: number,
       rules_admin_bypass: boolean,
       warnings_actions: Array<GuildWarningAction>,

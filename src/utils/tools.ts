@@ -56,6 +56,7 @@ import { checkDownloadDeadline } from './downloaddeadline';
 import { CommandRunCancelledError, DiscordLinkError, UserError } from './errors';
 import { getCachedTranslator, getTranslator, randomThinkingText, TranslationKey, Translator } from './i18n';
 import { JobPoll } from './jobpoll';
+import { JobProgress } from './jobprogress';
 import { JobFile, mediaFileValue } from './jobfile';
 import { getSelectedMediaUsedLine } from './selectedmedia';
 
@@ -2344,8 +2345,6 @@ export const MEDIA_COMMAND_TIME: Readonly<Record<Exclude<TimeLimitTier, 'directo
   premium_max: 120 * 1000,
 });
 const JOB_TIMED_OUT_MESSAGE = 'Timed out waiting for the job to finish';
-// the least time between edits showing a job's status, so a moving queue doesn't hit discord's ratelimits
-const JOB_STATUS_EDIT_INTERVAL = 3000;
 // how far back in the free queue a job has to be before its status says premium has its own line
 const JOB_QUEUE_UPSELL_POSITION = 10;
 
@@ -2920,8 +2919,7 @@ export async function jobReply(
   // doesn't say when it started, so the countdown begins when we first see it running. The shorter queue polls
   // keep the estimate within a few seconds under normal network conditions.
   let startedAt = (job.status === 'started') ? Date.now() : null;
-  let statusText = jobStatusText(translate, job, startedAt);
-  let statusTextShownAt = (statusText) ? Date.now() : 0;
+  const statusText = jobStatusText(translate, job, startedAt);
   let message: Structures.Message | void;
   try {
     message = await replyThinking(context, thinkingText, statusText);
@@ -2930,6 +2928,7 @@ export async function jobReply(
     if (!signal?.aborted) cancelJob(context, job.id);
     throw error;
   }
+  const progress = new JobProgress(statusText);
   // the free queue's upsell counts once a job, however many of its status edits still show it
   let queueUpsellShown = isJobQueueUpsell(job);
   if (queueUpsellShown) {
@@ -3002,10 +3001,8 @@ export async function jobReply(
       }
       jobRun.state = (refreshedJob.status === 'started') ? JobRunStates.STARTED : JobRunStates.QUEUED;
       const nextStatusText = jobStatusText(translate, refreshedJob, startedAt);
-      if (nextStatusText !== statusText && JOB_STATUS_EDIT_INTERVAL <= Date.now() - statusTextShownAt) {
-        statusText = nextStatusText;
-        statusTextShownAt = Date.now();
-        const edited = await replyThinking(context, thinkingText, statusText);
+      await progress.update(context.client, refreshedJob.status, nextStatusText, async () => {
+        const edited = await replyThinking(context, thinkingText, nextStatusText);
         if (edited) {
           ownEditedAtUnix.add(edited.editedAtUnix);
         }
@@ -3013,7 +3010,7 @@ export async function jobReply(
           queueUpsellShown = true;
           recordUpsell(context, UpsellFeatures.JOB_QUEUE);
         }
-      }
+      });
       keepPolling = true;
     } catch(error) {
       if (signal?.aborted) return;

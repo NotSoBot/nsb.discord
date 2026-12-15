@@ -45,6 +45,7 @@ import {
   trackCommandRun,
   untrackCommandRun,
 } from './utils';
+import { isAppealReply } from './utils/banappeals';
 import { AutoEmbedLink, AutoEmbedSources, findAutoEmbedLink, getAutoEmbedLink } from './utils/autoembed';
 import { isPrefixCommandBlockedByCommandPermissions } from './utils/commandpermissions';
 
@@ -187,6 +188,8 @@ export class NotSoCommandClient extends CommandClient {
   }
 
   async getAttributes(context: Command.Context): Promise<CommandAttributes | null> {
+    // A private appeal reply is never also a command, AI prompt or auto-embed.
+    if (isAppealReply(context.message, context.client.userId)) return null;
     const attributes = await super.getAttributes(context);
     if (attributes) {
       return attributes;
@@ -717,9 +720,8 @@ export class NotSoCommandClient extends CommandClient {
       const guildId: string = context.guildId;
   
       const settings = await CommunitySettingsStore.getOrFetch(context, guildId);
-      const prefixes = settings?.prefixesFor(context.channelId);
-      if (prefixes?.length) {
-        return prefixes;
+      if (settings && settings.prefixes.length) {
+        return settings.prefixes.map(({prefix}) => prefix);
       }
     }
     return this.prefixes.custom;

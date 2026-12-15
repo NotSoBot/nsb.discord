@@ -2,6 +2,7 @@ export { Listener, connectAllListeners } from './listener';
 
 export { default as ApiRequestsListener } from './apirequests';
 export { default as AutomodListener } from './automod';
+export { default as BanAppealsListener } from './banappeals';
 export { default as BulkDeleteListener } from './bulkdelete';
 export { default as ChannelDeleteListener } from './channeldelete';
 export { default as CommandHooksListener } from './commandhooks';
