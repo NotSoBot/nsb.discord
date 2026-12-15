@@ -546,7 +546,12 @@ export async function prepareFiles(
     return {id: CamelCaseToSnakeCase._FileId(file, index), filename: filename!, fileSize: sizes[index]};
   });
   const uploads = entries.filter(entry => entry.fileSize > MAX_INLINE_FILE_BYTES);
-  const {attachments} = await context.rest.createChannelAttachments(channelId, {files: uploads});
+  // Keep file_size at 1 only for POST /channels/{id}/attachments. The slot channel can
+  // default to 25 MiB even when the interaction allows a larger file. We check the real
+  // size against the destination limit above and send the full file in the signed PUT.
+  const {attachments} = await context.rest.createChannelAttachments(channelId, {
+    files: uploads.map(({id, filename}) => ({id, filename, fileSize: 1})),
+  });
   const slots = new Map(Array.from(attachments.values(), (slot) => [String(slot.id), slot]));
   if (slots.size !== uploads.length || uploads.some(({id}) => !slots.has(String(id)))) {
     throw new Error('Discord returned incomplete attachment upload slots');

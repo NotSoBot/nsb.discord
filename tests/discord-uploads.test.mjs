@@ -50,7 +50,7 @@ test('each attachment through 25 MiB stays inline regardless of total size or pr
   }
 });
 
-test('large attachments share a single request with exact sizes and filenames', async () => {
+test('large attachments request one-byte slots together and upload the full buffers', async () => {
   const limit = 100 * MiB;
   const buffer = Buffer.alloc(25 * MiB + 1);
   const {context, requests, uploads} = destination(limit);
@@ -60,9 +60,10 @@ test('large attachments share a single request with exact sizes and filenames', 
   };
   await prepareFiles(context, options);
   assert.deepEqual(requests, [{id: 'destination', files: [
-    {id: 7, filename: 'SPOILER_one.bin', fileSize: buffer.length}, {id: 1, filename: 'two.bin', fileSize: buffer.length},
+    {id: 7, filename: 'SPOILER_one.bin', fileSize: 1}, {id: 1, filename: 'two.bin', fileSize: 1},
   ]}]);
   assert.deepEqual(uploads.map(x => x.id), [7, 1]);
+  for (const upload of uploads) assert.equal(upload.value, buffer);
   assert.deepEqual(options.attachments.map(x => [x.id, x.uploadedFilename]), [
     ['123456789', undefined], [7, 'uploaded/SPOILER_one.bin'], [1, 'uploaded/two.bin'],
   ]);
@@ -115,6 +116,6 @@ test('missing upload slots and a failed PUT leave a retryable message with all o
     assert.deepEqual(options.attachments, [{id: 'old'}]);
     const retry = destination(100 * MiB);
     await prepareFiles(retry.context, options);
-    assert.deepEqual(retry.requests[0].files.map(f => f.fileSize), [big.length]);
+    assert.deepEqual(retry.requests[0].files.map(f => f.fileSize), [1]);
   }
 });

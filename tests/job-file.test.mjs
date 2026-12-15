@@ -32,7 +32,7 @@ async function fixture(t, handler) {
     },
     async createChannelAttachments(id, {files}) {
       assert.equal(id, 'dest');
-      assert.deepEqual(files, [{id: 0, filename: 'SPOILER_test.bin', fileSize: size}]);
+      assert.deepEqual(files, [{id: 0, filename: 'SPOILER_test.bin', fileSize: 1}]);
       const slot = {id: '0', uploadUrl: base + '/slot', uploadFilename: 'signed/test.bin'};
       return {attachments: new Map([['0', slot]])};
     },
