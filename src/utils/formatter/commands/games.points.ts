@@ -22,6 +22,7 @@ export const GAME_NAMES: Record<GamePointsGames, TranslationKey> = {
   [GamePointsGames.DURAK]: 'games_points.game.durak',
   [GamePointsGames.WILD_EIGHTS]: 'games_points.game.wild_eights',
   [GamePointsGames.CLEAR_GROUND]: 'games_points.game.clear_ground',
+  [GamePointsGames.SUDOKU]: 'games_points.game.sudoku',
   [GamePointsGames.CHECKERS]: 'games_points.game.checkers',
   [GamePointsGames.CHESS]: 'games_points.game.chess',
   [GamePointsGames.DOMINOES]: 'games_points.game.dominoes',
@@ -90,6 +91,7 @@ export const GAME_NAMES: Record<GamePointsGames, TranslationKey> = {
   [GamePointsGames.ANDAR_BAHAR]: 'games_points.game.andar_bahar',
   [GamePointsGames.TEEN_PATTI]: 'games_points.game.teen_patti',
   [GamePointsGames.STUMP]: 'games_points.game.stump',
+  [GamePointsGames.SNAP_RING]: 'games_points.game.snap_ring',
   [GamePointsGames.CHEAT]: 'games_points.game.cheat',
   [GamePointsGames.PALACE]: 'games_points.game.palace',
   [GamePointsGames.DOU_DIZHU]: 'games_points.game.dou_dizhu',
@@ -183,6 +185,7 @@ const FIXED_SCORE_GAMES: Array<GamePointsGames> = [
   GamePointsGames.ANDAR_BAHAR,
   GamePointsGames.TEEN_PATTI,
   GamePointsGames.STUMP,
+  GamePointsGames.SNAP_RING,
   GamePointsGames.CHEAT,
   GamePointsGames.PALACE,
   GamePointsGames.DOU_DIZHU,
@@ -251,6 +254,7 @@ const PLACE_GAMES: Array<GamePointsGames> = [
   GamePointsGames.ANDAR_BAHAR,
   GamePointsGames.TEEN_PATTI,
   GamePointsGames.STUMP,
+  GamePointsGames.SNAP_RING,
   GamePointsGames.CHEAT,
   GamePointsGames.PALACE,
   GamePointsGames.DOU_DIZHU,
@@ -427,6 +431,28 @@ function displayGameStats(
         ['games_points.stats.best_time_medium', stats.best_time_medium],
         ['games_points.stats.best_time_tall', stats.best_time_tall],
         ['games_points.stats.best_time_large', stats.best_time_large],
+      ];
+      for (const [key, ms] of times) {
+        if (ms !== undefined) {
+          const seconds = (ms / 1000).toLocaleString(language, {
+            maximumFractionDigits: 1,
+            minimumFractionDigits: 1,
+          });
+          details.push(displayDetail(translate(key), translate('games_points.stats.seconds', {seconds})));
+        }
+      }
+    }; break;
+    case GamePointsGames.SUDOKU: {
+      details.push(
+        count('games_points.stats.boards_cleared', stats.boards_cleared),
+        count('games_points.stats.sudoku_clean_clears', stats.clean_clears),
+      );
+      const times: Array<[TranslationKey, number | undefined]> = [
+        ['games_points.stats.sudoku_best_time_easy', stats.fast_easy],
+        ['games_points.stats.sudoku_best_time_medium', stats.fast_medium],
+        ['games_points.stats.sudoku_best_time_hard', stats.fast_hard],
+        ['games_points.stats.sudoku_best_time_expert', stats.fast_expert],
+        ['games_points.stats.sudoku_best_time_master', stats.fast_master],
       ];
       for (const [key, ms] of times) {
         if (ms !== undefined) {
@@ -1094,6 +1120,16 @@ function displayGameStats(
         count('games_points.stats.poker_knockouts', stats.knockouts),
         count('games_points.stats.stump_fumbles', stats.fumbles),
         count('games_points.stats.stump_clean_wins', stats.clean_wins),
+      );
+    }; break;
+    case GamePointsGames.SNAP_RING: {
+      details.push(
+        count('games_points.stats.moves', stats.moves),
+        count('games_points.stats.fastest_win', stats.fastest_win),
+        count('games_points.stats.snap_ring_placements', stats.placements),
+        count('games_points.stats.snap_ring_clean_turns', stats.clean_turns),
+        count('games_points.stats.snap_ring_stones_picked_up', stats.stones_picked_up),
+        count('games_points.stats.snap_ring_flawless_wins', stats.flawless_wins),
       );
     }; break;
     case GamePointsGames.CHEAT: {

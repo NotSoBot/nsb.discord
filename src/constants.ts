@@ -1533,6 +1533,7 @@ export enum GamePointsGames {
   ANDAR_BAHAR = 'andar_bahar',
   TEEN_PATTI = 'teen_patti',
   STUMP = 'stump',
+  SNAP_RING = 'snap_ring',
   CHEAT = 'cheat',
   PALACE = 'palace',
   DOU_DIZHU = 'dou_dizhu',
@@ -1551,6 +1552,7 @@ export enum GamePointsGames {
   FOUR_SQUARE = 'four_square',
   ROUNDNET = 'roundnet',
   TETHERBALL = 'tetherball',
+  SUDOKU = 'sudoku',
 }
 
 // the api's `DAILY_POINTS_CAP`, the most points a user gets from one game in a utc day

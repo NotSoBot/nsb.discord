@@ -1,5 +1,5 @@
-FROM node:26-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc AS deps
-# 2026.11.11, node 26.13.1
+FROM node:26-slim@sha256:a4efc90226635fd02bc899aef20884ba9ecf4c7cd4934c4f574b354bb23cd2cd AS deps
+# 2026.12.17, node 26.15.1
 
 WORKDIR /notsobot.ts
 
