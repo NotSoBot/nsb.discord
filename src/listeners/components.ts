@@ -36,6 +36,7 @@ import {
 import { onGuildWarningLogComponent } from '../utils/formatter/commands/moderation.warn';
 import { onMusicControl } from '../utils/formatter/commands/music.controls';
 import { onTabletopBoardComponent } from '../utils/formatter/commands/music.tabletop.board';
+import { onColorPick } from '../utils/formatter/commands/tools.color';
 import { onAutoEmbedUndo } from '../utils/formatter/commands/tools.download';
 import { onSelectedMediaClear } from '../utils/selectedmedia';
 import {
@@ -121,6 +122,9 @@ class ComponentsListener extends Listener {
                 }
               }
               return;
+            }
+            if (context.customId.startsWith(MessageComponentCustomIds.COLOR_PICK + '.')) {
+              return onColorPick(context).catch(error => log.warn('color picker', error));
             }
             if (context.customId.startsWith(MessageComponentCustomIds.AUTO_EMBED_UNDO + '.')) {
               try {

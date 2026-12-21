@@ -81,6 +81,10 @@ export function musicControlId(control: MusicControls, itemId?: null | string): 
   return [MessageComponentCustomIds.MUSIC_CONTROLS, control, itemId].filter(Boolean).join('.');
 }
 
+export function musicRestartAction(translate: Translator['translate'], itemId: string) {
+  return {customId: musicControlId(MusicControls.RESTART, itemId), label: translate('music_controls.restart')};
+}
+
 // the buttons on `music play` and `music info`, a click from any of them goes through the components listener
 // (`onMusicControl`), so they work for as long as the reply is around. `paused` for when the guild's state doesn't
 // show it yet (resuming after being disconnected only unpauses once we're back in voice)
@@ -95,11 +99,6 @@ export function createMusicControls(translate: Translator['translate'], guildId:
   const components = new Components();
   // icons for what's playing, pause/resume shows what a click does (play while paused)
   if (!options.queued) {
-    components.createButton({
-      customId: customId(MusicControls.RESTART),
-      emoji: DiscordEmojis.MUSIC.RESTART,
-      style: MessageComponentButtonStyles.SECONDARY,
-    });
     components.createButton({
       customId: customId((paused) ? MusicControls.RESUME : MusicControls.PAUSE),
       emoji: (paused) ? DiscordEmojis.MUSIC.PLAY : DiscordEmojis.MUSIC.PAUSE,
@@ -273,6 +272,7 @@ export async function createMusicPage(
     display: {
       ...musicItemDisplayTitle(item),
       components,
+      secondaryActions: playing ? [musicRestartAction(translate, item.id)] : [],
       description,
       // `Queue #2 of 5 • 3:21 until this plays • Looping the queue • taking turns`, then `12:34 total` under it. Only
       // what's playing is `nothing in queue after this` (its progress bar shows what's left)

@@ -8,7 +8,6 @@ import {
   InteractionCallbackTypes,
   MessageComponentButtonStyles,
   MessageComponentInputTextStyles,
-  MessageComponentTypes,
   MessageFlags,
 } from 'detritus-client/lib/constants';
 import {
@@ -26,6 +25,7 @@ import { Timers } from 'detritus-utils';
 import { StatusEmojis } from '../constants';
 import PaginatorsStore from '../stores/paginators';
 
+import { addLayoutComponent, fitsComponentLimits } from './componentsv2';
 import { getTranslator, Translator } from './i18n';
 import { queueDeleteOf } from './messagedeletes';
 import {
@@ -99,27 +99,6 @@ export type PageMessage = Record<string, any>;
 
 // discord's limit for components in a components v2 message, the page buttons take 6 of them
 export const MAX_COMPONENTS_V2 = 40;
-
-
-function addLayoutComponent(root: Components, component: any): void {
-  if (component && typeof(component.toJSON) === 'function') {
-    // already a component structure
-    (root.components as Array<any>).push(component);
-    return;
-  }
-  switch (component.type) {
-    case MessageComponentTypes.ACTION_ROW: root.createActionRow(component); break;
-    case MessageComponentTypes.CONTAINER: root.createContainer(component); break;
-    case MessageComponentTypes.FILE: root.createFile(component); break;
-    case MessageComponentTypes.MEDIA_GALLERY: root.createMediaGallery(component); break;
-    case MessageComponentTypes.SECTION: root.createSection(component); break;
-    case MessageComponentTypes.SEPARATOR: root.createSeparator(component); break;
-    case MessageComponentTypes.TEXT_DISPLAY: root.createTextDisplay(component); break;
-    default: {
-      throw new Error(`Unsupported page component type ${component.type}`);
-    };
-  }
-}
 
 
 // puts the page buttons at the bottom of the page's last container (like the reupload button on media)
@@ -573,6 +552,9 @@ export class Paginator {
       this.pageRows = rows;
       (root.components as Array<any>).unshift(...pageRoot.components, ...rows);
       moveButtonsIntoContainer(root, [...rows, ...buttonRows], rows);
+      if (!fitsComponentLimits(root.components)) {
+        throw new Error('A page can have at most 40 components and 4000 characters of display text');
+      }
       return {
         allowedMentions: {parse: []},
         components: root,

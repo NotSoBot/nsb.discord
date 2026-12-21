@@ -3,6 +3,7 @@ import { Command, Interaction } from 'detritus-client';
 import { mediaIVManipulationGradientMap } from '../../../api';
 import type { RestOptions } from '../../../api/types';
 import { DefaultParameters, jobReply } from '../../../utils';
+import { gradientPicker } from './media.colorpicker';
 import * as Mediascript from '../mediascript';
 
 
@@ -42,7 +43,9 @@ export function createMediascript(args: CommandArgs, chain: Mediascript.Mediascr
 export async function createMessage(
   context: Command.Context | Interaction.InteractionContext,
   args: CommandArgs,
-) {
+): ReturnType<typeof jobReply> {
   const response = await createJob(context, args);
-  return jobReply(context, response);
+  return jobReply(context, response, {
+    actions: () => gradientPicker(context, args.stops, stops => createMessage(context, {...args, stops})),
+  });
 }

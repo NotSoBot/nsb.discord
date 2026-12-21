@@ -96,7 +96,7 @@ export default class HelpCommand extends BaseCommand {
     const paginator = new Paginator(context, {
       pageLimit,
       onPage: (page) => {
-        const payload: DisplayPayload = {fields: []};
+        const payload: DisplayPayload = {fields: [], details: []};
         const resultNumber = page - 1;
         if (resultNumber in commands) {
           const command = commands[resultNumber];
@@ -122,12 +122,12 @@ export default class HelpCommand extends BaseCommand {
           payload.description = metadata.description || '';
 
           if (names.length) {
-            payload.fields!.push({inline: true, name: translate('help.aliases'), value: names.join('\n')});
+            payload.details!.push({inline: true, name: translate('help.aliases'), value: names.join('\n')});
           }
           if (metadata.examples && metadata.examples.length) {
             // <url> keeps the links clickable without discord unfurling the sample media under the help page
             const examples = metadata.examples.map((example) => example.replace(/(?<!<)\bhttps?:\/\/[^\s<>]+/g, (url) => `<${url}>`));
-            payload.fields!.push({inline: true, name: translate('help.examples'), value: Markup.escape.mentions(examples.join('\n'))});
+            payload.details!.push({inline: true, name: translate('help.examples'), value: Markup.escape.mentions(examples.join('\n'))});
           }
           {
             const description: Array<string> = [];
@@ -142,7 +142,7 @@ export default class HelpCommand extends BaseCommand {
               }).join(', ')}`);
             }
 
-            payload.fields!.push({name: translate('common.information'), value: description.join('\n')});
+            payload.details!.push({name: translate('common.information'), value: description.join('\n')});
           }
           {
             let text: string;
@@ -184,7 +184,7 @@ export default class HelpCommand extends BaseCommand {
                 lines.pop();
                 value = lines.join('\n') + '\n…';
               }
-              payload.fields!.push({name: translate('help.arguments'), value: value.slice(0, 1024)});
+              payload.details!.push({name: translate('help.arguments'), value: value.slice(0, 1024)});
             }
           }
         }

@@ -1,6 +1,7 @@
 import { Interaction, Structures } from 'detritus-client';
 import { ApplicationCommandOptionTypes } from 'detritus-client/lib/constants';
 
+import { MediaQuoteThemes } from '../../../../constants';
 import { Formatter, I18n, Parameters } from '../../../../utils';
 
 import { BaseInteractionCommandOption } from '../../basecommand';
@@ -22,6 +23,7 @@ export interface CommandArgs {
   portraitAttachment?: Structures.Attachment,
   reactions?: Array<Parameters.Reaction>,
   text?: string,
+  theme?: MediaQuoteThemes,
   time?: Date,
   user?: Formatter.Commands.FunQuote.CommandArgs['user'],
 }
@@ -130,6 +132,13 @@ export class QuoteCommand extends BaseInteractionCommandOption {
           type: Boolean,
         },
         {
+          name: 'theme',
+          description: 'Discord color theme. Type a name or “nitro” to find the gradients. Overrides light.',
+          ...I18n.optionLocalizations('commands.fun.post.theme'),
+          value: Parameters.quoteTheme,
+          onAutoComplete: Parameters.AutoComplete.quoteTheme,
+        },
+        {
           name: 'light',
           description: 'Discord\'s light theme',
           ...I18n.optionLocalizations('commands.fun.quote.light'),
@@ -149,12 +158,14 @@ export class QuoteCommand extends BaseInteractionCommandOption {
       compact: args.compact,
       edited: args.edited,
       image: (image) ? (image.url || image.proxyUrl || undefined) : args.imageUrl,
+      imageSpoiler: image?.hasSpoiler,
       light: args.light,
       message: (args.message) ? args.message.message : null,
       name: args.name,
       portrait: (portrait) ? (portrait.url || portrait.proxyUrl || undefined) : args.portrait,
       reactions: args.reactions,
       text: args.text,
+      theme: args.theme,
       time: args.time,
       user: args.user,
     });

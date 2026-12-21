@@ -7,18 +7,16 @@ import {
 } from 'detritus-client/lib/constants';
 import {
   Components,
-  ComponentActionRow,
-  ComponentButton,
-  ComponentContainer,
   ComponentContext,
-  ComponentSection,
-  ComponentSelectMenu,
+  intToHex,
   InteractionModal,
   InteractionModalArgs,
   InteractionModalContext,
   Markup,
 } from 'detritus-client/lib/utils';
 
+import { colorModal } from '../../colorpicker';
+import { addLayoutComponent, fitsComponentLimits, walkComponents } from '../../componentsv2';
 import { Translator, getCachedTranslator, getTranslator } from '../../i18n';
 
 import { createTagUse, editTag, fetchFileVanity } from '../../../api';
@@ -175,13 +173,14 @@ export async function createTagMessage(
       if (options.components && options.components instanceof Components) {
         options.components.createTextDisplay({content});
         options.components.components.unshift(options.components.components.pop()!);
-        if (40 < options.components.components.length) {
-          options.components.components = options.components.components.slice(0, 40);
-        }
       }
     } else {
       options.content = content.slice(0, 2000);
     }
+  }
+
+  if (isComponentsV2 && options.components instanceof Components && !fitsComponentLimits(options.components.components)) {
+    throw new TagFormatter.TagError('A message can have at most 40 components and 4000 characters of display text');
   }
 
   if (parsedTag.embeds.length && !isComponentsV2) {
@@ -400,6 +399,7 @@ export function generateComponents(
   // one thing at a time on the message: a tagscript press (`executing`), NotSoAI's turn after a press (`continuing`) or
   // the timeout. `locked` is after a one-time `ai` pick and `expired` after the timeout, nothing works after either
   let state: ComponentsState = 'idle';
+  let revision = 0;
   const hasAI = parsedTag.components.components.some(TagFormatter.hasComponentAI);
 
   // the message these components are on (the command's reply, or the press NotSoAI continued from) with its buttons and
@@ -619,7 +619,9 @@ export function generateComponents(
     delete x.once;
     if (x.run || !x.url) {
       const runTagScript = x.run;
-      x.run = async (componentContext: ComponentContext) => {
+      const picker = x.color_picker;
+      delete x.color_picker;
+      const execute = async (componentContext: TagReplyTarget, values?: string[]) => {
         if (!runTagScript) {
           // is not the tagscript executor or the button is a filler button
           await componentContext.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
@@ -641,49 +643,36 @@ export function generateComponents(
           return;
         }
 
+        if (picker && componentContext instanceof ComponentContext) {
+          const label = (x.label || translate('tools_color.pick')).slice(0, 45);
+          // A different press can finish while this modal is still open.
+          const opened = revision;
+          const modal = colorModal(label, [{label, color: picker.default}], (submit, [color]) => {
+            if (opened !== revision || submit.userId !== componentContext.userId) {
+              return submit.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
+            }
+            return execute(submit, [intToHex(color, true)]);
+          });
+          modal.onError = async (submit, _, error) => {
+            const reply = await formatComponentErrorReply(context, error, !!submit.message?.hasFlagComponentsV2);
+            await submit.editOrRespond(reply);
+          };
+          return componentContext.respond(modal);
+        }
+        revision++;
         state = 'executing';
         // whether the press's result put its own components (and listener) on the message
         let replaced = false;
         // reset in a finally, otherwise one failed parse leaves every later click doing nothing
         try {
-          for (let x of components.components) {
-            if (x instanceof ComponentActionRow) {
-              for (let v of x.components) {
-                if (v instanceof ComponentButton || v instanceof ComponentSelectMenu) {
-                  v.disabled = true;
-                }
-              }
-            } else if (x instanceof ComponentContainer) {
-              for (let v of x.components) {
-                if (v instanceof ComponentActionRow) {
-                  for (let c of v.components) {
-                    if (c instanceof ComponentButton || c instanceof ComponentSelectMenu) {
-                      c.disabled = true;
-                    }
-                  }
-                } else if (v instanceof ComponentSection) {
-                  if (v.accessory instanceof ComponentButton) {
-                    v.accessory.disabled = true;
-                  }
-                }
-              }
-            } else if (x instanceof ComponentSection) {
-              if (x.accessory instanceof ComponentButton) {
-                x.accessory.disabled = true;
-              }
-            }
+          disableTagActions(components.components);
+          const update = {components, attachments: undefined, content: undefined, embeds: undefined};
+          if (componentContext instanceof InteractionModalContext) {
+            await componentContext.respond(InteractionCallbackTypes.UPDATE_MESSAGE, update);
+          } else {
+            await componentContext.editOrRespond(update);
           }
-
-          await componentContext.editOrRespond({
-            attachments: undefined,
-            content: undefined,
-            components,
-            embeds: undefined,
-          });
-
-          if (componentContext.data.values) {
-            parsedTag.variables[TagFormatter.PrivateVariables.VALUES] = JSON.stringify(componentContext.data.values);
-          }
+          if (values) parsedTag.variables[TagFormatter.PrivateVariables.VALUES] = JSON.stringify(values);
 
           await TagFormatter.resetTagLimits(parsedTag);
           await TagFormatter.increaseComponentExecutions(parsedTag);
@@ -705,80 +694,23 @@ export function generateComponents(
           // the listener timed out while it ran (the cast undoes the narrowing to `executing`), its onTimeout script
           // never ran. not when the result's own components took over, their listener times out on its own
           const timedOut = (state as ComponentsState) === 'expired';
-          state = (timedOut) ? 'expired' : 'idle';
+          state = timedOut ? 'expired' : replaced ? 'locked' : 'idle';
           if (timedOut && !replaced) {
             await expire().catch(() => {});
           }
         }
       };
+      x.run = (ctx: ComponentContext) => execute(ctx, ctx.data.values);
     }
   }
 
-  for (let x of parsedTag.components.components) {
-    switch (x.type) {
-      case MessageComponentTypes.ACTION_ROW: {
-        for (let v of x.components) {
-          switch (v.type) {
-            case MessageComponentTypes.BUTTON:
-            case MessageComponentTypes.SELECT_MENU: {
-              injectRunIntoComponent(v);
-            }; break;
-          }
-        }
-        components.createActionRow(x);
-      }; break;
-      case MessageComponentTypes.BUTTON: {
-        injectRunIntoComponent(x);
-        components.createButton(x);
-      }; break;
-      case MessageComponentTypes.CONTAINER: {
-        for (let v of x.components) {
-          switch (v.type) {
-            case MessageComponentTypes.ACTION_ROW: {
-              for (let c of v.components) {
-                switch (c.type) {
-                  case MessageComponentTypes.BUTTON:
-                  case MessageComponentTypes.SELECT_MENU: {
-                    injectRunIntoComponent(c);
-                  }; break;
-                }
-              }
-            }; break;
-            case MessageComponentTypes.SECTION: {
-              if (v.accessory) {
-                switch (v.accessory.type) {
-                  case MessageComponentTypes.BUTTON: {
-                    injectRunIntoComponent(v.accessory);
-                  }; break;
-                }
-              }
-            }; break;
-          }
-        }
-        components.createContainer(x);
-      }; break;
-      case MessageComponentTypes.FILE: components.createFile(x); break;
-      case MessageComponentTypes.MEDIA_GALLERY: components.createMediaGallery(x); break;
-      case MessageComponentTypes.SECTION: {
-        if (x.accessory) {
-          switch (x.accessory.type) {
-            case MessageComponentTypes.BUTTON: {
-              injectRunIntoComponent(x.accessory);
-            }; break;
-          }
-        }
-        components.createSection(x);
-      }; break;
-      case MessageComponentTypes.SELECT_MENU: {
-        injectRunIntoComponent(x);
-        components.createSelectMenu(x);
-      }; break;
-      case MessageComponentTypes.SEPARATOR: components.createSeparator(x); break;
-      case MessageComponentTypes.TEXT_DISPLAY: components.createTextDisplay(x); break;
-      default: {
-        throw new TagFormatter.TagError(translate('tag_show.unknown_component_type', {type: x.type}));
-      };
+  for (const x of parsedTag.components.components) {
+    for (const child of walkComponents([x])) {
+      if (isTagAction(child)) injectRunIntoComponent(child);
     }
+    if (x.type === MessageComponentTypes.BUTTON) components.createButton(x);
+    else if (x.type === MessageComponentTypes.SELECT_MENU) components.createSelectMenu(x);
+    else addLayoutComponent(components, x);
   }
 
   return components;
@@ -867,63 +799,24 @@ async function formatComponentErrorReply(
 }
 
 
-// a message's components json with every button and select menu turned off, its files pointed at the uploads it
-// already has (`attachment://`) so editing it doesn't drop them
+function isTagAction(component: Record<string, any>): boolean {
+  return component.type === MessageComponentTypes.BUTTON || component.type === MessageComponentTypes.SELECT_MENU ||
+    component.type === MessageComponentTypes.MENU_ACTION_ITEM;
+}
+
+function disableTagActions(components: Record<string, any>[]): void {
+  for (const component of walkComponents(components)) {
+    if (isTagAction(component) && !component.url) component.disabled = true;
+  }
+}
+
+// Preserve the layout and its links when expiring a tag, including controls inside collapsibles.
 function disableComponentsJSON(raw: Array<any>): Array<any> {
-  for (let component of raw) {
-    switch (component.type) {
-      case MessageComponentTypes.ACTION_ROW: {
-        for (let x of component.components) {
-          switch (x.type) {
-            case MessageComponentTypes.BUTTON:
-            case MessageComponentTypes.SELECT_MENU: {
-              x.disabled = true;
-            }; break;
-          }
-        }
-      }; break;
-      case MessageComponentTypes.CONTAINER: {
-        for (let x of component.components) {
-          switch (x.type) {
-            case MessageComponentTypes.ACTION_ROW: {
-              for (let c of x.components) {
-                switch (c.type) {
-                  case MessageComponentTypes.BUTTON:
-                  case MessageComponentTypes.SELECT_MENU: {
-                    c.disabled = true;
-                  }; break;
-                }
-              }
-            }; break;
-            case MessageComponentTypes.FILE: {
-              const filename = x.file.url.split('?').shift()!.split('/').pop()!;
-              x.file.url = `attachment://${filename}`;
-            }; break;
-            case MessageComponentTypes.SECTION: {
-              if (x.accessory) {
-                switch (x.accessory.type) {
-                  case MessageComponentTypes.BUTTON: {
-                    x.accessory.disabled = true;
-                  }; break;
-                }
-              }
-            }; break;
-          }
-        }
-      }; break;
-      case MessageComponentTypes.FILE: {
-        const filename = component.file.url.split('?').shift()!.split('/').pop()!;
-        component.file.url = `attachment://${filename}`;
-      }; break;
-      case MessageComponentTypes.SECTION: {
-        if (component.accessory) {
-          switch (component.accessory.type) {
-            case MessageComponentTypes.BUTTON: {
-              component.accessory.disabled = true;
-            }; break;
-          }
-        }
-      }; break;
+  disableTagActions(raw);
+  for (const component of walkComponents(raw)) {
+    if (component.type === MessageComponentTypes.FILE) {
+      const filename = component.file.url.split('?').shift()!.split('/').pop()!;
+      component.file.url = `attachment://${filename}`;
     }
   }
   return raw;
@@ -1175,6 +1068,7 @@ export function getComponentsText(components: any): Array<string> {
     walk(raw.components);
     walk(raw.accessory);
     walk(raw.items);
+    walk(raw.groups);
     walk(raw.options);
   };
   walk(JSON.parse(JSON.stringify(components)));

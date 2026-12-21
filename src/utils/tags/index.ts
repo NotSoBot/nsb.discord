@@ -203,6 +203,7 @@ import {
 } from '../tools';
 
 import { TagError, TagExitError, TagRequestError, TagTimeoutError } from './exceptions';
+import { COLLAPSIBLE, fitsComponentLimits, walkComponents } from '../componentsv2';
 import { checkEmbedLimits, checkFilename, uploadFilename } from './output';
 import { hasComponentAI, isAllowedMediaUrl, isAttachmentUrl, isDiscordAssetUrl, parseComponentFromData } from './tools';
 
@@ -2623,7 +2624,8 @@ export function increaseTagExecutions(tag: TagResult, amount: number = 1) {
 // (not imported from the paginator, the paginator imports this file through the formatters)
 export const MAX_PAGE_COMPONENTS = 40 - 7;
 
-const PAGE_COMPONENT_TYPES_TOP_LEVEL = [
+const PAGE_COMPONENT_TYPES_TOP_LEVEL: number[] = [
+  COLLAPSIBLE,
   MessageComponentTypes.ACTION_ROW,
   MessageComponentTypes.CONTAINER,
   MessageComponentTypes.FILE,
@@ -2639,10 +2641,9 @@ export function parsePageComponents(data: unknown, tag: TagResult): Array<Record
     return undefined;
   }
 
-  let amount = 0;
   const check = (component: Record<string, any>): void => {
-    amount++;
     switch (component.type) {
+      case MessageComponentTypes.MENU_ACTION_ITEM:
       case MessageComponentTypes.BUTTON: {
         if (!component.url) {
           throw new TagError(tag.translate('tagscript.page_components_must_not_be_interactive'));
@@ -2651,14 +2652,6 @@ export function parsePageComponents(data: unknown, tag: TagResult): Array<Record
       case MessageComponentTypes.SELECT_MENU: {
         throw new TagError(tag.translate('tagscript.page_components_must_not_be_interactive'));
       };
-    }
-    if (Array.isArray(component.components)) {
-      for (let child of component.components) {
-        check(child);
-      }
-    }
-    if (component.accessory && typeof(component.accessory) === 'object') {
-      check(component.accessory);
     }
   };
 
@@ -2674,10 +2667,10 @@ export function parsePageComponents(data: unknown, tag: TagResult): Array<Record
       }
       throw new TagError(tag.translate('tagscript.page_components_must_not_be_interactive'));
     }
-    check(component);
+    for (const child of walkComponents([component])) check(child);
     components.push(component);
   }
-  if (MAX_PAGE_COMPONENTS < amount) {
+  if (!fitsComponentLimits(components, 40 - MAX_PAGE_COMPONENTS)) {
     throw new TagError(tag.translate('tagscript.page_components_surpassed_max_of', {max: MAX_PAGE_COMPONENTS}));
   }
   return components;
@@ -2759,7 +2752,7 @@ export async function resolveComponentMediaUrls(
   components: Array<Record<string, any>>,
   tag: TagResult,
 ): Promise<void> {
-  for (let component of components) {
+  for (const component of walkComponents(components)) {
     switch (component.type) {
       case MessageComponentTypes.FILE: {
         component.file.url = await resolveMediaUrl(context, tag, component.file.url, true);
@@ -2781,12 +2774,6 @@ export async function resolveComponentMediaUrls(
           throw new TagError(tag.translate('tagscript.components.thumbnail_media_object_url_must_be_an_attachment'));
         }
       }; break;
-    }
-    if (Array.isArray(component.components)) {
-      await resolveComponentMediaUrls(context, component.components, tag);
-    }
-    if (component.accessory) {
-      await resolveComponentMediaUrls(context, [component.accessory], tag);
     }
   }
 }
@@ -2810,6 +2797,9 @@ async function resolvePagesMediaUrls(
 
 export function checkTagComponentsLimit(components: TagResultComponents | null, translate: Translator['translate']) {
   if (components && components.components.length) {
+    if (!fitsComponentLimits(components.components)) {
+      throw new TagError('A message can have at most 40 components and 4000 characters of display text');
+    }
     let actionRows: number = 0;
     let menus = 0;
     let buttons: number = 0;
@@ -3613,6 +3603,9 @@ const ScriptTags = Object.freeze({
               continue;
             }
             const component = parseComponentFromData(x, undefined, undefined, tag.translate);
+            if (hasComponentAI(component) && (!isFromAI(context, tag) || isComponentRun(tag))) {
+              throw new TagError("Only NotSoAI's own reply can use AI components");
+            }
             components.components.push(component);
             checkTagComponentsLimit(components, tag.translate);
           }

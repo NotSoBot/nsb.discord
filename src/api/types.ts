@@ -26,6 +26,7 @@ import {
   MediaPixelSortFunctions,
   MediaPixelSortIntervals,
   MediaQuadartTypes,
+  MediaQuoteThemes,
   MediaNoiseColors,
   MediaSongSounds,
   MediaSSTVModes,
@@ -1429,27 +1430,62 @@ export namespace RestOptions {
     username: string,
   }
 
-  export interface MediaICreateQuote {
-    // image attachments under the content (discord's cdn only)
+  export interface MediaICreateQuoteMedia {
+    kind: 'image' | 'video' | 'audio' | 'voice' | 'file' | 'sticker',
+    duration?: number,
+    filename?: string,
+    size?: number,
+    spoiler?: boolean,
+    url?: null | string,
+    waveform?: string,
+  }
+
+  export interface MediaICreateQuoteEmbed {
+    author?: null | string,
+    authorIconUrl?: null | string,
+    color?: null | number,
+    description?: null | string,
+    fields?: Array<{inline?: boolean, name: string, value: string}>,
+    footer?: null | string,
+    footerIconUrl?: null | string,
+    imageUrl?: null | string,
+    thumbnailUrl?: null | string,
+    timestamp?: string,
+    title?: null | string,
+    url?: string,
+  }
+
+  // A forward has its own copy of the content, without the original author's identity.
+  export interface MediaICreateQuoteContent {
+    components?: Array<MediaICreateQuoteComponent>,
+    content?: string,
+    embeds?: Array<MediaICreateQuoteEmbed>,
+    media?: Array<MediaICreateQuoteMedia>,
+    poll?: {
+      question: string,
+      answers: Array<{text: string, emoji?: null | string, count?: number, me?: boolean}>,
+      expiry?: string,
+      finalized?: boolean,
+      multiple?: boolean,
+      total?: number,
+    },
+    timestamp?: string,
+  }
+
+  export interface MediaICreateQuote extends MediaICreateQuoteContent {
+    // Legacy requests can still carry a list of URLs and a single embed.
     attachments?: Array<string>,
     author: MediaICreateQuoteAuthor,
     compact?: boolean,
-    components?: Array<MediaICreateQuoteComponent>,
-    content?: string,
     edited?: boolean,
-    embed?: null | {
-      author?: null | string,
-      color?: null | number,
-      description?: null | string,
-      fields?: Array<{inline?: boolean, name: string, value: string}>,
-      footer?: null | string,
-      imageUrl?: null | string,
-      thumbnailUrl?: null | string,
-      title?: null | string,
-    },
+    embed?: null | MediaICreateQuoteEmbed,
+    forwarded?: MediaICreateQuoteContent,
+    imageSpoiler?: boolean,
+    invocation?: {name: string, avatarUrl?: string, command?: string},
     // one image under the content in place of `attachments`, from any url (someone picked it)
     imageUrl?: null | string,
     light?: boolean,
+    theme?: MediaQuoteThemes,
     // what `<@id>`, `<@&id>`, `<#id>` and `<t:...>` in the content show as, by the token
     mentions?: Record<string, string>,
     // the name's color in place of the author's: a color name, `#hex` or `r,g,b` as typed
@@ -1468,11 +1504,11 @@ export namespace RestOptions {
       deleted?: boolean,
     },
     safe?: boolean,
-    // already formatted, like `Today at 3:41 PM`
-    timestamp?: string,
   }
 
   export interface MediaICreateQuoteReaction {
+    burst?: boolean,
+    me?: boolean,
     count: number,
     emoji: string,
   }
@@ -1759,7 +1795,17 @@ export namespace RestOptions {
     // a custom one as `<:name:id>`, a unicode one as is
     emoji?: null | string,
     filename?: string,
-    items?: Array<{spoiler?: boolean, url: string}>,
+    duration?: number,
+    items?: Array<{spoiler?: boolean, url: string} | {
+      label: string,
+      description?: string,
+      expanded: boolean,
+      components: Array<MediaICreateQuoteComponent>,
+    }>,
+    leading_accessory?: null | MediaICreateQuoteComponent,
+    trailing_accessory?: null | MediaICreateQuoteComponent,
+    selected?: Array<string>,
+    size?: number,
     label?: string,
     placeholder?: string,
     spacing?: number,
@@ -2929,6 +2975,11 @@ export namespace RestOptions {
 
   export interface SearchWikihowRandom {
 
+  }
+
+  export interface SearchWikipedia {
+    language: string,
+    query: string,
   }
 
   export interface SearchWolframAlpha {
@@ -5774,6 +5825,19 @@ export namespace RestResponsesRaw {
     thumbs_up: number,
     word: string,
     written_on: string,
+  }
+
+  export interface WikipediaArticle {
+    title: string,
+    url: string,
+    description: string,
+    summary: string,
+    thumbnail: string | null,
+    edited: string | null,
+    contributors: number | null,
+    more_contributors: boolean,
+    views_30d: number | null,
+    sections: Array<{heading: string, facts: Array<{label: string, value: string}>}>,
   }
 
   export type SearchWikihow = Array<SearchWikihowResult>;

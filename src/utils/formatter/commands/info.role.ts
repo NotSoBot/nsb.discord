@@ -4,6 +4,7 @@ import { Markup, PermissionTools, intToHex, intToRGB } from 'detritus-client/lib
 
 import { PermissionsText, PERMISSIONS_ADMIN } from '../../../constants';
 import { Endpoints } from '../../../api';
+import { ThumbnailSize } from '../../componentsv2';
 import { getTranslator } from '../../i18n';
 import {
   DisplayPayload,
@@ -51,6 +52,7 @@ export async function createMessage(
     payload.thumbnail = Endpoints.CUSTOM.TWEMOJI_PNG(toCodePointForTwemoji(role.unicodeEmoji));
   } else if (role.color) {
     payload.thumbnail = createColorUrl(role.color, 128, 128);
+    payload.thumbnailSize = ThumbnailSize.MEDIUM_RESPONSIVE;
   }
 
   const lines: Array<string> = [(role.isDefault) ? '@everyone' : role.mention];

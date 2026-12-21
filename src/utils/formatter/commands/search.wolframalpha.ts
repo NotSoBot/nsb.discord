@@ -2,6 +2,7 @@ import { Command, Interaction } from 'detritus-client';
 import { Markup } from 'detritus-client/lib/utils';
 
 import { searchWolframAlpha } from '../../../api';
+import { ThumbnailSize } from '../../componentsv2';
 import { getTranslator } from '../../i18n';
 import { EmbedBrands, EmbedColors } from '../../../constants';
 import { DisplayPayload, Paginator, chunkArray, displayReply, shuffleArray } from '../../../utils';
@@ -34,6 +35,7 @@ export async function createMessage(
         payload.url = url;
 
         payload.thumbnail = EmbedBrands.WOLFRAM_ALPHA;
+        payload.thumbnailSize = ThumbnailSize.SMALL;
         if (pageLimit === 1) {
           payload.footer = translate('search_wolframalpha.wolfram_results');
           payload.footerIconUrl = EmbedBrands.WOLFRAM_ALPHA;

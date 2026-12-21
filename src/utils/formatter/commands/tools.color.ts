@@ -1,14 +1,18 @@
 import { Command, Interaction } from 'detritus-client';
-import { Markup, intToHex } from 'detritus-client/lib/utils';
+import { InteractionCallbackTypes, MessageComponentButtonStyles } from 'detritus-client/lib/constants';
+import { ComponentContext, Components, Markup, intToHex } from 'detritus-client/lib/utils';
 
-import { getTranslator } from '../../i18n';
+import { MessageComponentCustomIds, UserSettingsResponseDisplayTypes } from '../../../constants';
+import { colorModal } from '../../colorpicker';
+import { ThumbnailSize } from '../../componentsv2';
+import { getCachedTranslator, getTranslator, Translator } from '../../i18n';
 import {
   DisplayPayload,
   createColorUrl,
   displayDetail,
   displayDetails,
   displayDetailsLine,
-  displayLinks,
+  renderDisplay,
   displayReply,
 } from '../../../utils';
 import { UserError } from '../../errors';
@@ -306,13 +310,17 @@ export async function createMessage(
   context: Command.Context | Interaction.InteractionContext,
   args: CommandArgs,
 ) {
-  const { language, translate } = await getTranslator(context);
+  const translator = await getTranslator(context);
 
   const color = parseColor(args.color || 'random');
   if (color === null) {
-    throw new UserError(translate('tools_color.unknown_color', {color: Markup.codestring(args.color.slice(0, 64))}));
+    throw new UserError(translator.translate('tools_color.unknown_color', {color: Markup.codestring(args.color.slice(0, 64))}));
   }
 
+  return displayReply(context, colorDisplay(translator, color, context.userId, context instanceof Command.Context));
+}
+
+export function colorDisplay({language, translate}: Translator, color: number, userId: string, prefixed: boolean): DisplayPayload {
   const rgb = intToRgb(color);
   const hsl = rgbToHsl(rgb);
   const hsv = rgbToHsv(rgb);
@@ -326,6 +334,7 @@ export async function createMessage(
 
   const payload: DisplayPayload = {};
   payload.color = color;
+  payload.thumbnailSize = ThumbnailSize.MEDIUM_RESPONSIVE;
   payload.thumbnail = createColorUrl(color, 128, 128);
   payload.title = (closest.exact) ? `${closest.name} (${hex})` : hex;
 
@@ -333,30 +342,57 @@ export async function createMessage(
     displayDetailsLine([
       displayDetail('Hex', Markup.codestring(hex)),
       displayDetail('RGB', Markup.codestring(`${rgb.r}, ${rgb.g}, ${rgb.b}`)),
-      displayDetail(translate('tools_color.decimal'), Markup.codestring(String(color))),
-    ]),
-    displayDetailsLine([
-      displayDetail('HSL', Markup.codestring(`${round(hsl.h)}°, ${round(hsl.s)}%, ${round(hsl.l)}%`)),
-      displayDetail('HSV', Markup.codestring(`${round(hsv.h)}°, ${round(hsv.s)}%, ${round(hsv.v)}%`)),
-    ]),
-    displayDetailsLine([
-      displayDetail('CMYK', Markup.codestring(`${round(cmyk.c)}%, ${round(cmyk.m)}%, ${round(cmyk.y)}%, ${round(cmyk.k)}%`)),
-      displayDetail('Lab', Markup.codestring(`${round(lab.l, 1)}, ${round(lab.a, 1)}, ${round(lab.b, 1)}`)),
     ]),
     (!closest.exact) && displayDetail(translate('tools_color.closest'), `${closest.name} ${toHex(closest.value)}`),
-    displayDetailsLine([
+  ]);
+  payload.details = [
+    {name: translate('tools_color.conversions'), value: displayDetails([
+      displayDetail(translate('tools_color.decimal'), Markup.codestring(String(color))),
+      displayDetailsLine([
+        displayDetail('HSL', Markup.codestring(`${round(hsl.h)}°, ${round(hsl.s)}%, ${round(hsl.l)}%`)),
+        displayDetail('HSV', Markup.codestring(`${round(hsv.h)}°, ${round(hsv.s)}%, ${round(hsv.v)}%`)),
+      ]),
+      displayDetailsLine([
+        displayDetail('CMYK', Markup.codestring(`${round(cmyk.c)}%, ${round(cmyk.m)}%, ${round(cmyk.y)}%, ${round(cmyk.k)}%`)),
+        displayDetail('Lab', Markup.codestring(`${round(lab.l, 1)}, ${round(lab.a, 1)}, ${round(lab.b, 1)}`)),
+      ]),
+    ])},
+    {name: translate('tools_color.harmonies'), value: displayDetailsLine([
       displayDetail(translate('tools_color.complement'), toHex(color ^ MAX_COLOR)),
       displayDetail(translate('tools_color.triadic'), `${toHex(rotateHue(color, 120))} ${toHex(rotateHue(color, 240))}`),
-    ]),
-    displayDetail(translate('tools_color.contrast'), translate('tools_color.contrast_value', {
+    ])},
+    {name: translate('tools_color.contrast'), value: translate('tools_color.contrast_value', {
       white: Markup.codestring(ratio({r: 255, g: 255, b: 255})),
       black: Markup.codestring(ratio({r: 0, g: 0, b: 0})),
-    })),
-    displayLinks([
-      ['Encycolorpedia', `https://encycolorpedia.com/${hex.slice(1).toLowerCase()}`],
-      ['color-hex', `https://www.color-hex.com/color/${hex.slice(1).toLowerCase()}`],
-    ]),
-  ]);
+    })},
+  ];
+  payload.links = [
+    ['Encycolorpedia', `https://encycolorpedia.com/${hex.slice(1).toLowerCase()}`],
+    ['color-hex', `https://www.color-hex.com/color/${hex.slice(1).toLowerCase()}`],
+  ];
+  payload.components = new Components();
+  payload.componentsInside = true;
+  payload.components.createButton({
+    label: translate('tools_color.pick'),
+    customId: [MessageComponentCustomIds.COLOR_PICK, userId, prefixed ? 'p' : 's', color].join('.'),
+    emoji: '🎨',
+    style: MessageComponentButtonStyles.SECONDARY,
+  });
+  return payload;
+}
 
-  return displayReply(context, payload);
+export async function onColorPick(context: ComponentContext) {
+  const [, owner, source, value] = context.customId.split('.');
+  if (context.userId !== owner) return context.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
+  const translator = getCachedTranslator(context);
+  const label = translator.translate('tools_color.pick');
+  return context.respond(colorModal(label, [{label, color: Number(value)}], async (submit, [color]) => {
+    await submit.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
+    const payload = colorDisplay(translator, color, owner, source === 'p');
+    // Discord cannot switch a Components V2 reply back to embeds or plain text.
+    const message = context.interaction.message;
+    const display = !message ? undefined : message.hasFlagComponentsV2 ? UserSettingsResponseDisplayTypes.DEFAULT :
+      message.embeds.length ? UserSettingsResponseDisplayTypes.LEGACY : UserSettingsResponseDisplayTypes.NO_EMBED;
+    return submit.editResponse(await renderDisplay(context, payload, {display, invokerId: source === 'p' ? owner : undefined}));
+  }));
 }

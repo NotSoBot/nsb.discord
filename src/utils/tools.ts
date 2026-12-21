@@ -15,6 +15,7 @@ import {
   InteractionCallbackTypes,
   MarkupTimestampStyles,
   MessageComponentButtonStyles,
+  MessageComponentTypes,
   MessageEmbedTypes,
   MessageFlags,
   Permissions,
@@ -30,6 +31,7 @@ import {
   ComponentActionRow,
   ComponentContainer,
   ComponentContext,
+  ComponentOverflowMenu,
   Embed,
   InteractionModalContext,
   Markup,
@@ -52,6 +54,7 @@ import CommunitySettingsStore from '../stores/communitysettings';
 import SelectedMediaStore from '../stores/selectedmedia';
 import UserSettingsStore from '../stores/usersettings';
 
+import { addCollapsible, COLLAPSIBLE, fitsComponentLimits, ThumbnailSize } from './componentsv2';
 import { checkDownloadDeadline } from './downloaddeadline';
 import { CommandRunCancelledError, DiscordLinkError, UserError } from './errors';
 import { getCachedTranslator, getTranslator, randomThinkingText, TranslationKey, Translator } from './i18n';
@@ -744,31 +747,41 @@ export function findMediaUrlInAttachment(
 }
 
 
+type MediaComponent = Structures.ComponentsTopLevel | Structures.ComponentMediaGalleryItem;
+type CollapsibleItem = {components: ReadonlyMap<number, MediaComponent>};
+
+// The gateway represents items and children as collections. Both single and batch
+// lookups should find the same media, including galleries inside collapsed items.
+function* mediaLeaves(component: MediaComponent): Generator<MediaComponent> {
+  if (component instanceof Structures.ComponentMediaGallery) {
+    yield* component.items.values();
+  } else if (component instanceof Structures.ComponentContainer) {
+    const rank = (child: unknown) => child instanceof Structures.ComponentMediaGallery ? 0 : child instanceof Structures.ComponentFile ? 1 : 2;
+    const children = component.components.toArray().sort((a, b) => rank(a) - rank(b));
+    for (const child of children) yield* mediaLeaves(child);
+  } else if ('type' in component && Number(component.type) === COLLAPSIBLE && 'items' in component) {
+    // The rc.1 types don't know this collection yet.
+    const items = component.items as unknown as ReadonlyMap<number, CollapsibleItem>;
+    for (const item of items.values()) {
+      for (const child of item.components.values()) yield* mediaLeaves(child);
+    }
+  } else {
+    yield component;
+  }
+}
+
 export function findMediaUrlInComponent(
-  component: Structures.ComponentsTopLevel | Structures.ComponentMediaGalleryItem,
+  component: MediaComponent,
   options?: FindMediaUrlOptions,
 ): null | string {
-  if (component instanceof Structures.ComponentMediaGallery) {
-    for (let item of component.items.values()) {
-      const url = findMediaUrlInComponent(item, options);
-      if (url) {
-        return url;
-      }
-    }
-  } else if (component instanceof Structures.ComponentContainer) {
-    const components = component.components.toArray().sort((x, y) => {
-      // put gallery first, then file, then the rest (a positive result used to sort them last)
-      const rank = (z: any) => (z instanceof Structures.ComponentMediaGallery) ? 0 : (z instanceof Structures.ComponentFile) ? 1 : 2;
-      return rank(x) - rank(y);
-    });
-    for (let child of components) {
-      const url = findMediaUrlInComponent(child, options);
-      if (url) {
-        return url;
-      }
-    }
+  for (const leaf of mediaLeaves(component)) {
+    const url = mediaLeafUrl(leaf, options);
+    if (url) return url;
   }
+  return null;
+}
 
+function mediaLeafUrl(component: MediaComponent, options?: FindMediaUrlOptions): null | string {
   const findAudio = (!options || options.audio || options.audio === undefined);
   const findImage = (!options || options.image || options.image === undefined);
   const findText = (!options || !!options.text);
@@ -1154,41 +1167,10 @@ export function findMediaUrlsInMessage(
       const rank = (z: any) => (z instanceof Structures.ComponentMediaGallery) ? 0 : (z instanceof Structures.ComponentFile || z instanceof Structures.ComponentContainer) ? 1 : 2;
       return rank(x) - rank(y);
     });
-    for (let component of components) {
-      if (component instanceof Structures.ComponentContainer) {
-        const children = component.components.toArray().sort((x, y) => {
-          // put gallery first, then file, then the rest (a positive result used to sort them last)
-          const rank = (z: any) => (z instanceof Structures.ComponentMediaGallery) ? 0 : (z instanceof Structures.ComponentFile) ? 1 : 2;
-          return rank(x) - rank(y);
-        });
-        for (let child of children) {
-          if (child instanceof Structures.ComponentMediaGallery) {
-            for (let item of child.items.values()) {
-              const url = findMediaUrlInComponent(item, options);
-              if (url) {
-                urls.add(url);
-              }
-            }
-            continue;
-          }
-          const url = findMediaUrlInComponent(child, options);
-          if (url) {
-            urls.add(url);
-          }
-        }
-      } else if (component instanceof Structures.ComponentMediaGallery) {
-        // every item, this used to pass the gallery itself so only its first image was ever found
-        for (let item of component.items.values()) {
-          const url = findMediaUrlInComponent(item, options);
-          if (url) {
-            urls.add(url);
-          }
-        }
-      } else {
-        const url = findMediaUrlInComponent(component, options);
-        if (url) {
-          urls.add(url);
-        }
+    for (const component of components) {
+      for (const leaf of mediaLeaves(component)) {
+        const url = mediaLeafUrl(leaf, options);
+        if (url) urls.add(url);
       }
     }
   }
@@ -3341,6 +3323,12 @@ export interface DisplayBlock {
 }
 
 export interface DisplayPayload {
+  // Optional reference details, expanded inline on embeds and plain text.
+  details?: Array<DisplayField & {expanded?: boolean}>,
+  links?: Array<[string, null | string | undefined]>,
+  thumbnailSize?: typeof ThumbnailSize[keyof typeof ThumbnailSize],
+  // Static controls, grouped beside the primary buttons in V2.
+  secondaryActions?: Array<{customId: string, label: string}>,
   allowedMentions?: Command.EditOrReply['allowedMentions'],
   // more sections after the content (like a list with its own refresh button)
   blocks?: Array<DisplayBlock>,
@@ -3382,6 +3370,8 @@ export interface DisplayPayload {
   // embeds show it next to the footer, components/text show it as a discord timestamp in the footer
   timestamp?: Date | number | string,
   title?: null | string,
+  // Components V2 can also show the title's URL as a link button beside the heading.
+  titleLinkLabel?: string,
   url?: null | string,
   // text: the title's link previews (like a youtube video's player) instead of being wrapped in <>, the image link is
   // left out since the preview shows it
@@ -3409,7 +3399,6 @@ export async function getResponseDisplayForReply(
   return display;
 }
 
-const DISPLAY_MAX_COMPONENTS_TEXT_LENGTH = 4000;
 const DISPLAY_MAX_EMBED_DESCRIPTION_LENGTH = 4096;
 const DISPLAY_MAX_EMBED_FIELD_LENGTH = 1024;
 const DISPLAY_MAX_EMBED_FIELDS = 25;
@@ -3503,6 +3492,8 @@ interface DisplayRendered {
 }
 
 export interface DisplayReplyOptions {
+  // An edit can keep the message's original format even after the user changes their preference.
+  display?: UserSettingsResponseDisplayTypes,
   // a new message after the command's reply instead of editing it (a reply to the trigger, or an interaction followup)
   followUp?: boolean,
   // whose invoker line it is when `context` is a button press re-rendering a prefixed command's reply (the press is
@@ -3552,12 +3543,32 @@ function renderDisplayComponents(payload: DisplayPayload, invokedBy: string, row
     }
   }
 
+  const links = (payload.links || []).filter((link): link is [string, string] => !!link[1]);
+  const menu = links.length >= 2 && links.length <= 8 && links.every(([, url]) => url.length <= 512)
+    ? new ComponentOverflowMenu() : null;
+  if (menu) {
+    for (const [label, url] of links) menu.createItem({label: label.slice(0, 80), url}).customId = undefined;
+  }
+  // A section has one accessory slot. With a thumbnail or link button, move the menu below.
+  const titleLink = payload.title && !payload.thumbnail && payload.titleLinkLabel && payload.url && payload.url.length <= 512
+    ? {label: Markup.trueSlice(payload.titleLinkLabel, 80, false), url: payload.url} : null;
+  const menuByTitle = !!(menu && payload.title && !payload.thumbnail && !titleLink);
+  if (titleLink || menuByTitle) {
+    const section = container.createSection();
+    section.addTextDisplay({content: lines.shift()!});
+    if (titleLink) {
+      section.createAccessoryButton({...titleLink, style: MessageComponentButtonStyles.LINK}).customId = undefined;
+    } else if (menu) {
+      section.setAccessoryOverflowMenu(menu);
+    }
+  }
   const content = lines.join('\n');
   if (content) {
     if (payload.thumbnail) {
       const section = container.createSection();
       section.addTextDisplay({content});
-      section.setAccessoryThumbnail({media: {url: payload.thumbnail}});
+      const thumbnail = {media: {url: payload.thumbnail}, size: payload.thumbnailSize};
+      section.setAccessoryThumbnail(thumbnail);
     } else {
       container.addTextDisplay({content});
     }
@@ -3582,20 +3593,40 @@ function renderDisplayComponents(payload: DisplayPayload, invokedBy: string, row
       container.createFile({file: {url: `attachment://${file.filename}`}, spoiler: file.hasSpoiler});
     }
   }
+  const details = (payload.details || []).filter(field => field.value.trim());
+  for (let i = 0; i < details.length; i += 10) {
+    addCollapsible(container, {
+      items: details.slice(i, i + 10).map(({name, value, expanded}) => ({
+        expanded,
+        label: name.slice(0, 100),
+        components: [{type: MessageComponentTypes.TEXT_DISPLAY, content: value}],
+      })),
+    });
+  }
+
+  if (menu && !menuByTitle) {
+    const first = rows[0];
+    const row = first?.hasButton && !first.isFull && !first.hasOverflowMenu
+      ? new ComponentActionRow({components: first.components}) : new ComponentActionRow();
+    if (row.hasButton) rows = rows.slice(1);
+    row.addOverflowMenu(menu);
+    container.addActionRow(row);
+  } else if (!menu && links.length) {
+    container.addTextDisplay({content: displayLinks(links)});
+  }
+
   // the caller's buttons/select menus (`componentsInside`), the same objects so their callbacks keep working
   if (!payload.componentsAboveNote) {
     for (let row of rows) {
       container.addActionRow(row);
     }
   }
-  let blocksLength = 0;
   for (let [ index, block ] of (payload.blocks || []).entries()) {
     const heading = [
       (block.heading) ? `**${block.heading}**` : '',
       (block.details) ? displaySubtext(block.details) : '',
     ].filter(Boolean).join('\n');
     const content = block.content || '';
-    blocksLength += heading.length + content.length;
     container.addSeparator((index === 0) ? {id: DISPLAY_BLOCKS_SEPARATOR_ID} : {});
     if (block.button) {
       const section = container.createSection();
@@ -3625,11 +3656,9 @@ function renderDisplayComponents(payload: DisplayPayload, invokedBy: string, row
     container.addTextDisplay({content: note});
   }
 
-  const footerText = displayFooterText(payload);
-  let footer: string;
+  const footerText = payload.footer === payload.title && !payload.timestamp ? '' : displayFooterText(payload);
   if (payload.footerButton) {
     // its own block with the button beside it, then the invoker as the last line
-    footer = [(footerText) ? displaySubtext(footerText) : '\u200b', invokedBy].join('\n');
     container.addSeparator();
     const section = container.createSection({id: DISPLAY_FOOTER_SECTION_ID});
     section.addTextDisplay({content: (footerText) ? displaySubtext(footerText) : '\u200b'});
@@ -3644,7 +3673,7 @@ function renderDisplayComponents(payload: DisplayPayload, invokedBy: string, row
     }
   } else {
     const footerLine = (footerText) ? displaySubtext(footerText) : '';
-    footer = ((payload.invokerLast) ? [footerLine, invokedBy] : [invokedBy, footerLine]).filter(Boolean).join('\n');
+    const footer = ((payload.invokerLast) ? [footerLine, invokedBy] : [invokedBy, footerLine]).filter(Boolean).join('\n');
     if (footer || payload.invokerButton) {
       container.addSeparator();
       addDisplayInvokerLine(container, footer, payload.invokerButton);
@@ -3653,7 +3682,7 @@ function renderDisplayComponents(payload: DisplayPayload, invokedBy: string, row
 
   // the limit is for every text display in the message combined
   return {
-    fits: (header.length + content.length + blocksLength + note.length + footer.length) <= DISPLAY_MAX_COMPONENTS_TEXT_LENGTH,
+    fits: fitsComponentLimits(components.components),
     message: {components, files: payload.files, flags: MessageFlags.IS_COMPONENTS_V2},
   };
 }
@@ -3817,7 +3846,7 @@ export async function renderDisplay(
   options: DisplayReplyOptions = {},
 ): Promise<Record<string, any>> {
   const [ display, { translate } ] = await Promise.all([
-    getResponseDisplayForReply(context),
+    options.display ?? getResponseDisplayForReply(context),
     getTranslator(context),
   ]);
   return renderDisplayAs(context, payload, options, display, translate);
@@ -3862,6 +3891,18 @@ function renderDisplayAs(
 
   // embeds and text have no blocks, they go under the description (their buttons as rows, below)
   const legacy = display === UserSettingsResponseDisplayTypes.LEGACY || display === UserSettingsResponseDisplayTypes.NO_EMBED;
+  if (legacy && (payload.details || payload.links)) {
+    payload = {
+      ...payload,
+      description: displayDetails([
+        payload.description,
+        ...(payload.details || []).filter(field => field.value.trim()).map(displayFieldText),
+        displayLinks(payload.links || []),
+      ]),
+      details: undefined,
+      links: undefined,
+    };
+  }
   if (legacy && payload.blocks && payload.blocks.length) {
     payload = {
       ...payload,
@@ -3893,6 +3934,9 @@ function renderDisplayAs(
       parts.push(`${field.name}:\n${field.value}`);
     }
   }
+  for (const field of payload.details || []) {
+    parts.push(field.name + ':\n' + field.value);
+  }
   const body = parts.join('\n\n');
 
   let rendered = render(payload);
@@ -3903,6 +3947,7 @@ function renderDisplayAs(
       ...payload,
       description: options.uploadDescription || translate('media.response_uploaded'),
       fields: [],
+      details: [],
       files: [...(payload.files || []), {filename: options.uploadFilename || DISPLAY_UPLOAD_FILENAME, value: body}],
     });
   }
@@ -3915,7 +3960,7 @@ function renderDisplayAs(
     message.components = payload.components || [];
     // a footer's/block's button joins the row of the caller's buttons from the same listener (like refresh beside the music
     // controls) when it has room, a row of its own above the rest otherwise (above a paginator's page buttons)
-    const buttons = [payload.footerButton, ...(payload.blocks || []).map((block) => block.button), payload.invokerButton].filter(Boolean);
+    const buttons = [...(payload.secondaryActions || []), payload.footerButton, ...(payload.blocks || []).map((block) => block.button), payload.invokerButton].filter(Boolean);
     if (buttons.length) {
       const root = (message.components instanceof Components) ? message.components : new Components();
       const rows = root.components as Array<any>;
@@ -3941,6 +3986,18 @@ function renderDisplayAs(
       message.components = root;
     }
   } else if (payload.components) {
+    // These are the same row instances a paginator moves inside its container after rendering.
+    if (payload.secondaryActions?.length) {
+      const prefix = payload.secondaryActions[0].customId.split('.')[0] + '.';
+      const row = (payload.componentsInside ? insideRows : payload.components.components).find(
+        (x): x is ComponentActionRow => x instanceof ComponentActionRow && x.components.length < 5 &&
+          x.components.some(child => child instanceof ComponentButton && child.customId?.startsWith(prefix))
+      );
+      if (row && !row.hasOverflowMenu) {
+        const menu = row.createOverflowMenu();
+        for (const action of payload.secondaryActions) menu.createItem(action);
+      }
+    }
     // put the container first in the caller's components, so the buttons' callbacks and timeout keep working
     // (replacing the container from an earlier render of the same components)
     const root = payload.components;
@@ -4726,6 +4783,14 @@ export async function createMediaReplyMessage(
         for (let row of actions.rows) {
           container.addActionRow(row);
         }
+      }
+      // Temporary uploads keep their expiry warning and direct download. Put the
+      // secondary file actions together, leaving Undo and result controls visible.
+      if (reuploadButton?.customId && !reuploadButton.disabled && options.storage && options.storage.urls.cdn.length <= 512) {
+        const menu = container.createActionRow().createOverflowMenu();
+        menu.createItem({label: translate('media.open_file'), url: options.storage.urls.cdn}).customId = undefined;
+        menu.createItem({label: translate('media.make_permanent'), customId: reuploadButton.customId});
+        reuploadButton = null;
       }
       const buttons = [reuploadButton, ...(options.buttons || [])].filter((x): x is ComponentButton => !!x);
       if (buttons.length) {

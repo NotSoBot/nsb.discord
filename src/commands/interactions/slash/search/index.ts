@@ -25,6 +25,7 @@ import { SearchSteamGroupCommand } from './steam';
 import { SearchUrbanCommand } from './urban';
 import { SearchWebCommand } from './web';
 import { SearchWikihowCommand } from './wikihow';
+import { SearchWikipediaCommand } from './wikipedia';
 import { SearchWolframAlphaCommand } from './wolframalpha';
 import { SearchYandexGroupCommand } from './yandex';
 
@@ -65,6 +66,7 @@ export default class SearchGroupCommand extends BaseSlashCommand {
         new SearchUrbanCommand(),
         new SearchWebCommand(),
         new SearchWikihowCommand(),
+        new SearchWikipediaCommand(),
         new SearchWolframAlphaCommand(),
         new SearchYandexGroupCommand(),
         new SearchYoutubeCommand(),

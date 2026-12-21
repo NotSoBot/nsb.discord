@@ -29,7 +29,8 @@ export async function createMessage(
   const response = await mediaAIVToolsExif(context, args);
   const { channels, metadata } = response;
 
-  const payload: DisplayPayload = {};
+  const details: NonNullable<DisplayPayload['details']> = [];
+  const payload: DisplayPayload = {details};
   payload.color = EmbedColors.DEFAULT;
   payload.footer = translate('tools_exif.media_exif_information');
   payload.footerIconUrl = EmbedBrands.NOTSOBOT;
@@ -61,8 +62,7 @@ export async function createMessage(
     }
 
     if (channel._data['gif-comment']) {
-      lines.push(translate('tools_exif.comment'));
-      lines.push(Markup.codeblock(channel._data['gif-comment']));
+      details.push({name: translate('tools_exif.comment').replaceAll('**', ''), value: Markup.codeblock(channel._data['gif-comment'])});
     }
   } else {
     lines.push(displayDetailsLine([
@@ -76,30 +76,28 @@ export async function createMessage(
     for (let index in channels.video) {
       const channel = channels.video[index];
       const title = (channels.video.length !== 1) ? `${translate('tools_exif.video_stream')} ${parseInt(index) + 1}` : translate('tools_exif.video_stream');
-      lines.push(`**${title}**`);
-      lines.push(displayDetailsLine([
+      const stream = displayDetailsLine([
         translate('tools_exif.codec', {codec: channel.codec, codec_tag: channel.codec_tag}),
         (channel.rotate) ? translate('tools_exif.dimensions_x_rotate_degrees', {height: channel.height, rotate: channel.rotate, width: channel.width}) : translate('tools_exif.dimensions_x', {height: channel.height, width: channel.width}),
         translate('tools_exif.frames_per_second', {frames_per_second: channel.frames_per_second.toLocaleString(language)}),
         translate('tools_exif.frames', {frames: channel.frames.toLocaleString(language)}),
         translate('tools_exif.bitrate', {bit_rate: channel.bit_rate.toLocaleString(language)}),
         translate('tools_exif.pixel_format', {pixel_format: channel.pixel_format}),
-      ]));
-      lines.push(`-# ${channel.codec_description}`);
+      ]);
+      details.push({name: title, value: displayDetails([stream, '-# ' + channel.codec_description])});
     }
 
     for (let index in channels.audio) {
       const channel = channels.audio[index];
       const title = (channels.audio.length !== 1) ? `${translate('tools_exif.audio_stream')} ${parseInt(index) + 1}` : translate('tools_exif.audio_stream');
-      lines.push(`**${title}**`);
-      lines.push(displayDetailsLine([
+      const stream = displayDetailsLine([
         translate('tools_exif.codec', {codec: channel.codec, codec_tag: channel.codec_tag}),
         translate('tools_exif.channels', {channels: channel.channels}),
         translate('tools_exif.sample_rate', {sample_rate: channel.sample_rate.toLocaleString(language)}),
         translate('tools_exif.frames', {frames: channel.frames.toLocaleString(language)}),
         translate('tools_exif.bitrate', {bit_rate: channel.bit_rate.toLocaleString(language)}),
-      ]));
-      lines.push(`-# ${channel.codec_description}`);
+      ]);
+      details.push({name: title, value: displayDetails([stream, '-# ' + channel.codec_description])});
     }
   }
 
@@ -114,8 +112,7 @@ export async function createMessage(
       .filter(([, value]) => value)
       .sort((x, y) => x[0]!.localeCompare(y[0]!));
     if (rows.length) {
-      lines.push(`**${translate('tools_exif.exif_data')}**`);
-      lines.push(Markup.codeblock(padCodeBlockFromRows(rows, {padFunc: String.prototype.padEnd}).join('\n'), {language: 'css'}));
+      details.push({name: translate('tools_exif.exif_data'), value: Markup.codeblock(padCodeBlockFromRows(rows, {padFunc: String.prototype.padEnd}).join('\n'), {language: 'css'})});
     }
     if (response.url) {
       payload.image = response.url;

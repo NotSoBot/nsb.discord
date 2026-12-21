@@ -1512,6 +1512,8 @@ export const Api = Object.freeze({
     '/search/wikihow',
   SEARCH_WIKIHOW_RANDOM:
     '/search/wikihow/random',
+  SEARCH_WIKIPEDIA:
+    '/search/wikipedia',
   SEARCH_WOLFRAM_ALPHA:
     '/search/wolfram-alpha',
   SEARCH_OPENVERSE:

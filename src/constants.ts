@@ -2057,6 +2057,55 @@ export enum MediaQuadartTypes {
 }
 
 
+export enum MediaQuoteThemes {
+  ASH = 'ash',
+  DARK = 'dark',
+  ONYX = 'onyx',
+  MIDNIGHT = 'midnight',
+  LIGHT = 'light',
+  DUSK = 'dusk',
+  // Discord's Dusk has its own key so existing violet quotes keep their appearance.
+  MINT_APPLE = 'mint-apple',
+  CITRUS_SHERBERT = 'citrus-sherbert',
+  RETRO_RAINCLOUD = 'retro-raincloud',
+  HANAMI = 'hanami',
+  SUNRISE = 'sunrise',
+  COTTON_CANDY = 'cotton-candy',
+  LOFI_VIBES = 'lofi-vibes',
+  DESERT_KHAKI = 'desert-khaki',
+  SUNSET = 'sunset',
+  CHROMA_GLOW = 'chroma-glow',
+  FOREST = 'forest',
+  CRIMSON_MOON = 'crimson-moon',
+  MIDNIGHT_BLURPLE = 'midnight-blurple',
+  MARS = 'mars',
+  NITRO_DUSK = 'nitro-dusk',
+  UNDER_THE_SEA = 'under-the-sea',
+  RETRO_STORM = 'retro-storm',
+  NEON_NIGHTS = 'neon-nights',
+  STRAWBERRY_LEMONADE = 'strawberry-lemonade',
+  AURORA = 'aurora',
+  SEPIA = 'sepia',
+  BLURPLE_TWILIGHT = 'blurple-twilight',
+  MEMORY_LANE = 'memory-lane',
+  VICE_CITY = 'vice-city',
+}
+
+
+export const MediaQuoteLightThemes = new Set<MediaQuoteThemes>([
+  MediaQuoteThemes.LIGHT,
+  MediaQuoteThemes.MINT_APPLE,
+  MediaQuoteThemes.CITRUS_SHERBERT,
+  MediaQuoteThemes.RETRO_RAINCLOUD,
+  MediaQuoteThemes.HANAMI,
+  MediaQuoteThemes.SUNRISE,
+  MediaQuoteThemes.COTTON_CANDY,
+  MediaQuoteThemes.LOFI_VIBES,
+  MediaQuoteThemes.DESERT_KHAKI,
+  MediaQuoteThemes.MEMORY_LANE,
+]);
+
+
 // how resize uses a (width)x(height) size, each is the mediascript line of the same name
 export enum MediaResizeTypes {
   CONTAIN = 'contain',
@@ -2382,6 +2431,7 @@ export enum MessageComponentCustomIds {
   // `activity-game.<game>`: Play on a game's result the api posts (Share in Hold the Line), the activity opens in that
   // game (notsobot.api utilities/tools/editor/sharing.py `game_result_post`)
   ACTIVITY_GAME = 'activity-game',
+  COLOR_PICK = 'color-pick',
   MAKE_PERMANENT_USING_NITRO = 'make-permanent-using-nitro',
   // `selected-media-clear.{messageId}`, Clear on Select Media's replies: clears the presser's selection if it's still that
   // message's (an older reply's button never clears a newer one)

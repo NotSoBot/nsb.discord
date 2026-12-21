@@ -60,6 +60,7 @@ import { voicePlatformText } from '../formatter/commands/voice.list';
 import { Languages, getTranslatorForLanguage, languageFromLocale } from '../i18n';
 
 import { normalizeSavedFontName } from './fonts';
+export { autocompleteQuoteTheme as quoteTheme } from './quotetheme';
 
 
 

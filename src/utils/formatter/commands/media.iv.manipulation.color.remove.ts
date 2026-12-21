@@ -9,6 +9,7 @@ import { DefaultParameters, jobReply } from '../../../utils';
 
 import * as ToolsColor from './tools.color';
 import { UserError } from '../../errors';
+import { mediaColorPicker } from './media.colorpicker';
 import * as Mediascript from '../mediascript';
 
 
@@ -81,7 +82,11 @@ export function createMediascript(args: CommandArgs, chain: Mediascript.Mediascr
 export async function createMessage(
   context: Command.Context | Interaction.InteractionContext,
   args: CommandArgs,
-) {
-  const response = await createJob(context, args);
-  return jobReply(context, response);
+): ReturnType<typeof jobReply> {
+  // Resolve random once so the picker starts on the exact color used for this result.
+  const color = args.color ? ToolsColor.parseColor(args.color) ?? undefined : undefined;
+  const response = await createJob(context, color === undefined ? args : {...args, color: intToHex(color, true)});
+  return jobReply(context, response, {
+    actions: () => mediaColorPicker(context, [color], ([hex]) => createMessage(context, {...args, color: hex})),
+  });
 }

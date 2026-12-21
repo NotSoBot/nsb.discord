@@ -1,6 +1,7 @@
 import { onlyEmoji } from 'emoji-aware';
-import { MessageComponentButtonStyles, MessageComponentTypes } from 'detritus-client/lib/constants';
+import { MessageComponentButtonStyles, MessageComponentMenuActionItemStyles, MessageComponentTypes } from 'detritus-client/lib/constants';
 
+import { COLLAPSIBLE, componentChildren } from '../componentsv2';
 import { ZERO_WIDTH_SPACE } from '../../constants';
 import { Languages, Translator, getTranslatorForLanguage } from '../i18n';
 
@@ -125,10 +126,7 @@ export function hasComponentAI(component: any): boolean {
   if (component.ai !== undefined || component.ai_input !== undefined) {
     return true;
   }
-  if (Array.isArray(component.components) && component.components.some(hasComponentAI)) {
-    return true;
-  }
-  return hasComponentAI(component.accessory);
+  return componentChildren(component).some(hasComponentAI);
 }
 
 // a unicode emoji, or a custom one by id. discord rejects the whole message for anything else (like `:cat:`)
@@ -172,6 +170,61 @@ export function parseComponentFromData(
     throw new TagError(translate('tagscript.components.components_must_be_objects'));
   }
   switch (data.type) {
+    case COLLAPSIBLE: {
+      if ((isChildFrom !== undefined && isChildFrom !== MessageComponentTypes.CONTAINER) ||
+          !Array.isArray(data.items) || !data.items.length || data.items.length > 10) {
+        throw new TagError('A collapsible needs 1–10 items and belongs at the top level or in a container');
+      }
+      const items = data.items.map((item: any) => {
+        if (typeof item?.label !== 'string' || !item.label.trim() || item.label.length > 100 ||
+            !Array.isArray(item.components) || !item.components.length || item.components.length > 40) {
+          throw new TagError('Each collapsible item needs a label (1–100 characters) and at least one component');
+        }
+        const components = item.components.map((child: any) => {
+          // The allowed children are a container's children except another collapsible.
+          if (child?.type === COLLAPSIBLE) throw new TagError('Collapsibles cannot be nested');
+          return parseComponentFromData(child, MessageComponentTypes.CONTAINER, undefined, translate);
+        });
+        return {
+          label: item.label, expanded: !!item.expanded, components,
+          ...(typeof item.description === 'string' && item.description.trim() ? {description: item.description.slice(0, 100)} : {}),
+        };
+      });
+      return {type: COLLAPSIBLE, items};
+    }
+    case MessageComponentTypes.OVERFLOW_MENU: {
+      if (isChildFrom !== MessageComponentTypes.ACTION_ROW &&
+          !(isChildFrom === MessageComponentTypes.SECTION && isChildFromParameter === 'accessory')) {
+        throw new TagError(translate('tagscript.components.buttons_must_only_be_in_action_rows_or'));
+      }
+      if (!Array.isArray(data.groups) || !data.groups.length || data.groups.length > 8) {
+        throw new TagError('An overflow menu needs 1–8 groups');
+      }
+      let count = 0;
+      const groups = data.groups.map((group: any) => {
+        if (!Array.isArray(group?.components) || !group.components.length || (count += group.components.length) > 8) {
+          throw new TagError('An overflow menu needs at least one action per group and at most 8 actions total');
+        }
+        const components = group.components.map((action: any) => {
+          if (action?.type !== MessageComponentTypes.MENU_ACTION_ITEM || typeof action.label !== 'string' || !action.label.trim()) {
+            throw new TagError('Each overflow menu action needs type 26 and a label');
+          }
+          // Reuse button validation for URLs, emoji, script actions and AI restrictions.
+          const link = action.url != null || action.style === MessageComponentMenuActionItemStyles.LINK;
+          const button = parseComponentFromData({
+            ...action, type: MessageComponentTypes.BUTTON,
+            style: link ? MessageComponentButtonStyles.LINK : MessageComponentButtonStyles.SECONDARY,
+          }, MessageComponentTypes.ACTION_ROW, undefined, translate);
+          button.type = MessageComponentTypes.MENU_ACTION_ITEM;
+          button.style = link ? MessageComponentMenuActionItemStyles.LINK :
+            action.style === MessageComponentMenuActionItemStyles.DANGER ? MessageComponentMenuActionItemStyles.DANGER : MessageComponentMenuActionItemStyles.DEFAULT;
+          if (typeof action.description === 'string' && action.description.trim()) button.description = action.description.slice(0, 100);
+          return button;
+        });
+        return {components, ...(typeof group.label === 'string' && group.label.trim() ? {label: group.label.slice(0, 80)} : {})};
+      });
+      return {type: MessageComponentTypes.OVERFLOW_MENU, groups};
+    }
     case MessageComponentTypes.ACTION_ROW: {
       if (isChildFrom !== undefined && isChildFrom !== MessageComponentTypes.CONTAINER) {
         throw new TagError(translate('tagscript.components.action_rows_must_be_a_parent_component_or'));
@@ -246,6 +299,14 @@ export function parseComponentFromData(
       }
       if ('ai_input' in data && data.ai_input !== undefined && data.ai_input !== null && data.ai_input !== false) {
         button.ai_input = parseComponentAIInput(data.ai_input, button.label);
+      }
+      if (data.color_picker !== undefined) {
+        const picker = data.color_picker === true ? {} : data.color_picker;
+        if (!button.run || button.url || !picker || typeof picker !== 'object' || Array.isArray(picker) ||
+            (picker.default !== undefined && (!Number.isInteger(picker.default) || picker.default < 0 || picker.default > 0xffffff))) {
+          throw new TagError('A color_picker needs a run script and an optional RGB default from 0 to 16777215');
+        }
+        button.color_picker = {default: picker.default};
       }
       parseComponentAI(data, button);
       return button;
@@ -495,6 +556,10 @@ export function parseComponentFromData(
         type: MessageComponentTypes.THUMBNAIL,
       };
   
+      if (data.size !== undefined) {
+        if (!Number.isInteger(data.size) || data.size < 0 || data.size > 4) throw new TagError('Thumbnail size must be 0–4');
+        thumbnail.size = data.size;
+      }
       if ('description' in data) {
         thumbnail.description = String(data.description).slice(0, 1024);
       }

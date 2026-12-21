@@ -776,6 +776,7 @@ import * as SearchUrban from './search.urban';
 import * as SearchWeb from './search.web';
 import * as SearchWebMD from './search.webmd';
 import * as SearchWikihow from './search.wikihow';
+import * as SearchWikipedia from './search.wikipedia';
 import * as SearchWolframAlpha from './search.wolframalpha';
 import * as SearchYandex from './search.yandex';
 import * as SearchYandexImages from './search.yandex.images';
@@ -1671,6 +1672,7 @@ export {
   SearchWeb,
   SearchWebMD,
   SearchWikihow,
+  SearchWikipedia,
   SearchWolframAlpha,
   SearchYandex,
   SearchYandexImages,

@@ -6569,6 +6569,14 @@ export async function searchWikihowRandom(
 }
 
 
+export async function searchWikipedia(
+  context: RequestContext,
+  options: RestOptions.SearchWikipedia,
+) {
+  return raw.searchWikipedia(context, options);
+}
+
+
 export async function searchWolframAlpha(
   context: RequestContext,
   options: RestOptions.SearchWolframAlpha,

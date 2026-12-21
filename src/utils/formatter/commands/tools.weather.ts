@@ -2,6 +2,7 @@ import { Command, Interaction } from 'detritus-client';
 import { Markup } from 'detritus-client/lib/utils';
 
 import { utilitiesWeather } from '../../../api';
+import { ThumbnailSize } from '../../componentsv2';
 import { getTranslator } from '../../i18n';
 import { EmbedBrands, EmbedColors, MeasurementUnits } from '../../../constants';
 import { DisplayPayload, displayDetails, displayDetailsLine, displayReply, toTitleCase } from '../../../utils';
@@ -81,6 +82,7 @@ export async function createMessage(
 
   if (thumbnail) {
     payload.thumbnail = thumbnail.url;
+    payload.thumbnailSize = ThumbnailSize.MEDIUM_RESPONSIVE;
   }
 
   return displayReply(context, {...payload, ephemeral: args.isEphemeral});

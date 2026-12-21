@@ -15,7 +15,6 @@ import {
   displayDetail,
   displayDetails,
   displayDetailsLine,
-  displayLinks,
   jobWaitForResponse,
 } from '../../../utils';
 
@@ -94,7 +93,8 @@ export async function createMessage(
     pageLimit,
     isEphemeral: args.isEphemeral,
     onPage: async (page) => {
-      const payload: DisplayPayload = {};
+      const details: NonNullable<DisplayPayload['details']> = [];
+      const payload: DisplayPayload = {details};
       payload.color = PresenceStatusColors['offline'];
       payload.title = user.toString();
       payload.url = user.jumpLink;
@@ -109,7 +109,7 @@ export async function createMessage(
       const lines: Array<string> = [createUserMentionLine(user)];
       lines.push(createUserJoinedLine(translator, user, (isMember) ? member : null));
       if (isMember) {
-        lines.push(...createMemberLines(context, translator, member));
+        details.push({name: translate('user.member_details'), value: displayDetails(createMemberLines(context, translator, member))});
       }
       if (notsoUser) {
         lines.push(createNotSoBotLine(context, translator, notsoUser, context.userId));
@@ -124,7 +124,12 @@ export async function createMessage(
         const activityId = page - 1;
         if (activityId in activities) {
           const title = (1 < pageLimit) ? translate('activity.title_paged', {page, total: pageLimit}) : translate('activity.title');
-          lines.push(...createActivityLines(translator, activities[activityId], title));
+          const activity = activities[activityId];
+          details.push({
+            name: title,
+            expanded: pageLimit > 1,
+            value: displayDetails(createActivityLines(translator, activity, translate('activity.title'))),
+          });
         }
       }
 
@@ -134,11 +139,11 @@ export async function createMessage(
           const color = intToRGB(userWithBanner.accentColor);
           bannerColor = `${Markup.codestring(intToHex(userWithBanner.accentColor, true))} ${Markup.codestring(`(${color.r}, ${color.g}, ${color.b})`)}`;
         }
-        lines.push(displayDetailsLine([
+        details.push({name: translate('user.appearance'), value: displayDetailsLine([
           (avatarDecorationServer) && displayDetail(translate('user.avatar_decoration_server'), Markup.url(getAvatarDecorationName(avatarDecorationServer) || avatarDecorationServer.id, `<${avatarDecorationServer.url}>`)),
           (avatarDecorationUser) && displayDetail(translate('user.avatar_decoration_user'), Markup.url(getAvatarDecorationName(avatarDecorationUser) || avatarDecorationUser.id, `<${avatarDecorationUser.url}>`)),
           (bannerColor) && displayDetail(translate('user.banner_color'), bannerColor),
-        ]));
+        ])});
       }
 
       lines.push(displayDetailsLine([`${translate('common.id')}: ${Markup.codestring(user.id)}`], true));
@@ -146,13 +151,15 @@ export async function createMessage(
       if (userWithBanner.banner) {
         payload.image = userWithBanner.bannerUrl!;
       }
-      // only worth linking the avatar when there's something else to link with it
-      if ((isMember && member.avatar) || userWithBanner.banner) {
-        lines.push(displayLinks([
+      // The primary avatar is already visible.
+      if ((isMember && member.avatar) || userWithBanner.banner || avatarDecorationServer || avatarDecorationUser) {
+        payload.links = [
           [translate('user.user_avatar'), user.avatarUrl],
           [translate('user.guild_avatar'), (isMember && member.avatar) ? member.avatarUrl : null],
           [translate('user.user_banner'), (userWithBanner.banner) ? userWithBanner.bannerUrlFormat(null, {size: 512}) : null],
-        ]));
+          [translate('user.avatar_decoration_server'), avatarDecorationServer?.url],
+          [translate('user.avatar_decoration_user'), avatarDecorationUser?.url],
+        ];
       }
 
       payload.description = displayDetails(lines);

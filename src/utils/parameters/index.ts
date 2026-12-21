@@ -107,6 +107,7 @@ export { AutoComplete, ContextMenu, Prefixed, Slash };
 
 export * from './fonts';
 export * from './prefixed';
+export { quoteTheme } from './quotetheme';
 
 
 // the replied to message can be deleted or in a channel we can't read, treat that as no reply instead of erroring

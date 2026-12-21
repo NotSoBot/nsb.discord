@@ -1,5 +1,6 @@
 import { MessageComponentTypes } from 'detritus-client/lib/constants';
 
+import { COLLAPSIBLE } from './componentsv2';
 import { MessageComponentCustomIds } from '../constants';
 
 
@@ -16,6 +17,7 @@ export interface DisabledComponents {
 }
 
 const INTERACTIVE_TYPES: Array<number> = [
+  MessageComponentTypes.MENU_ACTION_ITEM,
   MessageComponentTypes.BUTTON,
   MessageComponentTypes.SELECT_MENU,
   MessageComponentTypes.USER_SELECT,
@@ -100,6 +102,14 @@ export function disableStaleComponents(
       return {...component, disabled: true};
     }
     switch (component.type) {
+      case COLLAPSIBLE:
+      case MessageComponentTypes.OVERFLOW_MENU: {
+        const key = component.type === COLLAPSIBLE ? 'items' : 'groups';
+        const groups = Array.isArray(component[key]) ? component[key] : [];
+        return {...component, [key]: groups.map((group: RawComponent) => ({
+          ...group, components: (group.components || []).map(walk),
+        }))};
+      }
       case MessageComponentTypes.ACTION_ROW:
       case MessageComponentTypes.CONTAINER: {
         const children: Array<RawComponent> = (Array.isArray(component.components)) ? component.components : [];

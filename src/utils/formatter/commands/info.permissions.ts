@@ -182,7 +182,8 @@ export async function createMessage(
   const computed = (isRole) ? computeRole(guild, target, channel) : computeMember(guild, target, channel);
   const mention = (isRole && target.isDefault) ? '@everyone' : target.mention;
 
-  const payload: DisplayPayload = {};
+  const details: NonNullable<DisplayPayload['details']> = [];
+  const payload: DisplayPayload = {details};
   if (isRole) {
     payload.title = target.name;
     if (target.color) {
@@ -226,15 +227,15 @@ export async function createMessage(
 
     if (channel && computed.channel !== null) {
       const permissions = computed.channel;
-      lines.push(displayDetail(translate('info.role.moderation'), allowed(permissions, PERMISSIONS_ADMIN)));
+      details.push({name: translate('info.role.moderation'), value: allowed(permissions, PERMISSIONS_ADMIN)});
       // voice channels have a text chat too, categories and forums show both since their overwrites cover both
       const showText = channel.isText || !channel.isVoice;
       const showVoice = channel.isVoice || channel.isGuildCategory;
       if (showText) {
-        lines.push(displayDetail(translate('info.role.text'), allowed(permissions, PERMISSIONS_TEXT)));
+        details.push({name: translate('info.role.text'), value: allowed(permissions, PERMISSIONS_TEXT)});
       }
       if (showVoice) {
-        lines.push(displayDetail(translate('info.role.voice'), allowed(permissions, PERMISSIONS_VOICE)));
+        details.push({name: translate('info.role.voice'), value: allowed(permissions, PERMISSIONS_VOICE)});
       }
 
       // what this channel's overwrites changed from the server-wide permissions, the "why can't they" part
@@ -248,10 +249,10 @@ export async function createMessage(
       }
     } else {
       const permissions = computed.server;
-      lines.push(displayDetail(translate('info.role.moderation'), allowed(permissions, PERMISSIONS_ADMIN)));
-      lines.push(displayDetail(translate('info.permissions.general'), allowed(permissions, PERMISSIONS_GENERAL)));
-      lines.push(displayDetail(translate('info.role.text'), allowed(permissions, PERMISSIONS_TEXT)));
-      lines.push(displayDetail(translate('info.role.voice'), allowed(permissions, PERMISSIONS_VOICE)));
+      details.push({name: translate('info.role.moderation'), value: allowed(permissions, PERMISSIONS_ADMIN)});
+      details.push({name: translate('info.permissions.general'), value: allowed(permissions, PERMISSIONS_GENERAL)});
+      details.push({name: translate('info.role.text'), value: allowed(permissions, PERMISSIONS_TEXT)});
+      details.push({name: translate('info.role.voice'), value: allowed(permissions, PERMISSIONS_VOICE)});
     }
   }
 

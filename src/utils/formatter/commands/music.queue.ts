@@ -11,7 +11,7 @@ import { DisplayPayload, Paginator, chunkArray, displayDetails, displayDetailsLi
 import VoiceNode from '../../../voicenode';
 import { Translator, getCachedTranslator, getTranslator } from '../../i18n';
 
-import { createMusicControls, findCommandInvokerId } from './music.controls';
+import { createMusicControls, findCommandInvokerId, musicRestartAction } from './music.controls';
 import {
   MUSIC_QUEUED_AT_AFTER,
   musicEffectNames,
@@ -185,6 +185,7 @@ export async function createMusicQueuePage(
     payload.thumbnail = (current.track && current.track.thumbnail) || null;
     // restart, pause/resume and skip under it (above up next), its refresh is up next's
     payload.components = createMusicControls(translate, guildId, {itemId: current.id, paused, refresh: false});
+    payload.secondaryActions = [musicRestartAction(translate, current.id)];
     payload.componentsInside = true;
   } else if (guild) {
     // just joined, the node hasn't taken the first track yet

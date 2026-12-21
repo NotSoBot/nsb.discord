@@ -140,6 +140,7 @@ function snapshotReferencedMessage(
     author: message.author.toJSON(),
     channel_id: message.channelId,
     content: (message.content || '').slice(0, 500),
+    components: message.components.size ? message.components : undefined,
     embeds: message.embeds.toArray().slice(0, 1).map((embed) => embed.toJSON()),
     guild_id: message.guildId || undefined,
     id: message.id,
@@ -158,7 +159,8 @@ export function snapshotSelectedMessage(
   message: Structures.Message,
   context: {guild?: Structures.Guild | null, guildId?: string | null},
 ): Record<string, any> | null {
-  if (!message.content && !message.attachments.size && !message.embeds.size && !message.components.size) {
+  if (!message.content && !message.attachments.size && !message.embeds.size && !message.components.size &&
+      !message.stickerItems.size && !message.poll && !message.messageSnapshots.size) {
     return null;
   }
   const guild = message.guild || context.guild || null;
@@ -182,6 +184,26 @@ export function snapshotSelectedMessage(
   if (member) {
     raw.member = member;
   }
+  // Keep the visible parts used by `.quote ^`. A forward is an immutable snapshot,
+  // so it carries only the original content, never the source author's identity.
+  if (message.poll) raw.poll = message.poll;
+  if (message.stickerItems.size) raw.sticker_items = message.stickerItems;
+  if (message.reactions.size) raw.reactions = message.reactions.toArray().slice(0, 20);
+  const invocation = message.interactionMetadata || message.interaction;
+  if (invocation?.user) {
+    raw.interaction = {
+      id: invocation.id, type: invocation.type, user: invocation.user,
+      name: ('name' in invocation && invocation.name) || message.interaction?.name,
+    };
+  }
+  const forwarded = message.messageSnapshots.first()?.message;
+  if (forwarded) {
+    raw.message_snapshots = [{message: {
+      attachments: forwarded.attachments, components: forwarded.components, content: forwarded.content,
+      embeds: forwarded.embeds, flags: forwarded.flags, poll: forwarded.poll, sticker_items: forwarded.stickerItems,
+      timestamp: forwarded.timestampUnix ? forwarded.timestamp.toISOString() : undefined, type: forwarded.type,
+    }}];
+  }
   if (message.components.size) {
     raw.components = JSON.parse(JSON.stringify(message.components || []));
   }
@@ -194,6 +216,10 @@ export function snapshotSelectedMessage(
 
   const snapshot: Record<string, any> = JSON.parse(JSON.stringify(raw));
   const fits = () => Buffer.byteLength(JSON.stringify(snapshot), 'utf8') <= SELECTED_MESSAGE_SNAPSHOT_MAX_BYTES;
+  if (!fits()) {
+    delete snapshot.reactions;
+    delete snapshot.interaction;
+  }
   if (!fits()) {
     delete snapshot.components;
   }
@@ -209,7 +235,9 @@ export function snapshotSelectedMessage(
   if (!fits()) {
     delete snapshot.embeds;
   }
-  return snapshot;
+  if (!fits()) delete snapshot.message_snapshots;
+  if (!fits()) delete snapshot.poll;
+  return fits() ? snapshot : null;
 }
 
 

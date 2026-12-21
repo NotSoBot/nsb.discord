@@ -13,7 +13,7 @@ export default class WikihowCommand extends BaseSearchCommand {
     super(client, {
       name: COMMAND_NAME,
 
-      aliases: ['wiki', 'how'],
+      aliases: ['how'],
       args: [
         {name: 'random', type: Boolean},
       ],

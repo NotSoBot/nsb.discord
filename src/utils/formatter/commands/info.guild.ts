@@ -16,7 +16,6 @@ import {
   displayDetail,
   displayDetails,
   displayDetailsLine,
-  displayLinks,
   displayReply,
   displayTimestamp,
   formatMemory,
@@ -95,6 +94,8 @@ export async function createMessage(
   }
 
   const lines: Array<string> = [];
+  const details: NonNullable<DisplayPayload['details']> = [];
+  const channelLines: string[] = [];
   if (guild.description) {
     lines.push(guild.description);
   }
@@ -113,14 +114,14 @@ export async function createMessage(
 
   lines.push(displayDetailsLine([
     displayDetail(translate('counts.members'), memberCount.toLocaleString(language)),
-    displayDetail(translate('counts.presences'), presenceCount.toLocaleString(language)),
+    displayDetail(translate('info.guild.members_online'), presenceCount.toLocaleString(language)),
     displayDetail(translate('counts.voice_states'), voiceStateCount.toLocaleString(language)),
   ]));
 
   {
     const animatedEmojis = emojis.filter((emoji: Structures.Emoji) => emoji.animated).length;
     const managedRoles = guild.roles.filter((role) => role.managed).length;
-    lines.push(displayDetailsLine([
+    channelLines.push(displayDetailsLine([
       displayDetail(translate('counts.channels'), channels.length.toLocaleString(language) + displayCounts(language, [
         // App Channels (Discord's preview) count on their own, not as text: each is an app with a chat beside it
         [translate('counts.app'), channels.filter((channel: Structures.Channel) => channel.isGuildApp).length],
@@ -142,13 +143,13 @@ export async function createMessage(
     ]));
   }
 
-  lines.push(displayDetailsLine([
+  const settings = displayDetailsLine([
     displayDetail(translate('info.guild.verification'), translateMaybe(`guild.verification.${guild.verificationLevel}`, VerificationLevelTexts[guild.verificationLevel] || translate('common.unknown'))),
     displayDetail(translate('info.guild.content_filter'), translateMaybe(`guild.content_filter.${guild.explicitContentFilter}`, GuildExplicitContentFilterTypeTexts[guild.explicitContentFilter] || translate('common.unknown'))),
     displayDetail(translate('info.guild.mfa'), translate((guild.mfaLevel) ? 'info.guild.mfa_required' : 'info.guild.mfa_optional')),
     displayDetail(translate('info.guild.message_notifications'), translate((guild.defaultMessageNotifications) ? 'info.guild.mentions' : 'info.guild.all')),
     displayDetail(translate('info.guild.afk_timeout'), translate('info.guild.afk_timeout_seconds', {seconds: guild.afkTimeout})),
-  ]));
+  ]);
 
   if (guild.incidentsData) {
     const { dmSpamDetectedAt, dmsDisabledUntil, invitesDisabledUntil, raidDetectedAt } = guild.incidentsData;
@@ -160,15 +161,15 @@ export async function createMessage(
       ['info.guild.raid_detected', raidDetectedAt, false],
       ['info.guild.dm_spam_detected', dmSpamDetectedAt, false],
     ];
-    const details: Array<string> = [];
+    const alerts: Array<string> = [];
     for (const [key, value, isUntil] of incidents) {
       const timestamp = (value) ? Date.parse(value) : NaN;
       if (isNaN(timestamp) || (isUntil && timestamp < now)) {
         continue;
       }
-      details.push(displayDetail(translate(key), displayTimestamp(timestamp)));
+      alerts.push(displayDetail(translate(key), displayTimestamp(timestamp)));
     }
-    lines.push(displayDetailsLine(details));
+    lines.push(displayDetailsLine(alerts));
   }
 
   {
@@ -181,7 +182,7 @@ export async function createMessage(
     }
 
     const defaultChannel = channels.find((channel: Structures.Channel) => channel.position === 0 && GUILD_TEXT_CHANNEL_TYPES.includes(channel.type));
-    lines.push(displayDetailsLine([
+    channelLines.push(displayDetailsLine([
       (guild.afkChannelId) && displayDetail(translate('info.guild.afk'), getChannelName(guild.afkChannelId)),
       (defaultChannel) && displayDetail(translate('info.guild.default'), (isThisGuild) ? defaultChannel.mention : `${defaultChannel} (${defaultChannel.id})`),
       (guild.rulesChannelId) && displayDetail(translate('info.guild.rules'), getChannelName(guild.rulesChannelId)),
@@ -190,15 +191,19 @@ export async function createMessage(
     ]));
   }
 
-  lines.push(displayDetailsLine([
+  details.push({
+    name: [translate('counts.channels'), translate('counts.roles'), translate('counts.emojis')].join(' · '),
+    value: displayDetails(channelLines),
+  });
+  details.push({name: translate('commands.settings_server.description'), value: settings});
+  details.push({name: translate('common.information'), value: displayDetailsLine([
     displayDetail(translate('info.guild.locale'), Markup.codestring(guild.preferredLocaleText || guild.preferredLocale)),
     displayDetail(translate('info.guild.region'), Markup.codestring(guild.region)),
     displayDetail(translate('info.guild.server_type'), translate((guild.isPublic) ? 'info.guild.server_type_public' : 'info.guild.server_type_private')),
     displayDetail(translate('info.guild.acronym'), guild.acronym),
     (context.client.shardCount !== 1) && displayDetail(translate('info.guild.shard'), `${guildIdToShardId(guild.id, context.client.shardCount)}/${context.client.shardCount}`),
-  ]));
+  ])});
 
-  // limits and features are reference info, so they go small at the bottom
   {
     const limits = [
       `${translate('counts.attachment')} ${formatMemory(guild.maxAttachmentSize)}`,
@@ -207,11 +212,11 @@ export async function createMessage(
       `${translate('counts.members')} ${guild.maxMembers.toLocaleString(language)}`,
       `${translate('counts.presences')} ${guild.maxPresences.toLocaleString(language)}`,
     ];
-    lines.push(`-# ${translate('info.guild.limits')}: ${limits.join(', ')}`);
+    details.push({name: translate('info.guild.limits'), value: limits.join(', ')});
   }
   if (guild.features.length) {
     const features = guild.features.toArray().sort().map((feature: string) => toTitleCase(feature));
-    lines.push(`-# ${translate('common.features')}: ${features.join(', ')}`);
+    details.push({name: translate('common.features'), value: features.join(', ')});
   }
 
   lines.push(displayDetailsLine([
@@ -219,7 +224,8 @@ export async function createMessage(
     (!isThisGuild) && `${translate('info.guild.owner_id')}: ${Markup.codestring(owner.id)}`,
   ], true));
 
-  lines.push(displayLinks([
+  payload.details = details;
+  payload.links = [
     [translate('common.guild'), guild.jumpLink],
     [translate('info.guild.icon_image'), guild.iconUrlFormat(null, {size: 1024})],
     [translate('info.guild.banner_image'), guild.bannerUrlFormat(null, {size: 1024})],
@@ -227,24 +233,9 @@ export async function createMessage(
     [translate('info.guild.discovery_splash'), guild.discoverySplashUrlFormat(null, {size: 1024})],
     [translate('info.guild.widget'), (guild.widgetEnabled) ? guild.widgetUrl : null],
     [translate('info.guild.widget_image'), (guild.widgetEnabled) ? guild.widgetImageUrl : null],
-  ]));
+  ];
 
   payload.description = displayDetails(lines);
-
-  /*
-  let content = `Emojis (${emojis.length}): `;
-  for (let [emojiId, emoji] of emojis) {
-    content += emoji.format;
-    if (MAX_CONTENT <= content.length) {
-      if (MAX_CONTENT < content.length) {
-        const fromIndex = content.length - ((content.length - MAX_CONTENT) + 3);
-        const index = content.lastIndexOf('>', fromIndex) + 1;
-        content = content.slice(0, index) + '...';
-      }
-      break;
-    }
-  }
-  */
 
   return displayReply(context, payload);
 }

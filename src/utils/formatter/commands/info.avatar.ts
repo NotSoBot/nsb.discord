@@ -1,6 +1,5 @@
 import { Command, Interaction, Structures } from 'detritus-client';
 import { MAX_ATTACHMENT_SIZE } from 'detritus-client/lib/constants';
-import { Markup } from 'detritus-client/lib/utils';
 import { RequestTypes } from 'detritus-client-rest';
 
 import UserAvatarDecorations, { getAvatarDecorationName } from '../../../stores/useravatardecorations';
@@ -63,14 +62,14 @@ export async function createMessage(
   payload.color = PresenceStatusColors['offline'];
 
   {
-    const description: Array<string> = [];
-    description.push(Markup.url(`**${translate('info.avatar.default')}**`, `<${user.defaultAvatarUrl}>`));
+    const links: NonNullable<DisplayPayload['links']> = [];
+    links.push([translate('info.avatar.default'), user.defaultAvatarUrl]);
     if (user instanceof Structures.Member) {
       if (user.avatar) {
-        description.push(Markup.url(`**${translate('info.avatar.server')}**`, `<${user.avatarUrl}>`));
+        links.push([translate('info.avatar.server'), user.avatarUrl]);
       }
       if (user.user.avatar) {
-        description.push(Markup.url(`**${translate('info.avatar.user')}**`, `<${user.user.avatarUrl}>`));
+        links.push([translate('info.avatar.user'), user.user.avatarUrl]);
       }
       if (user.avatarDecorationData) {
         const avatarDecoration = await UserAvatarDecorations.getOrFetch(
@@ -79,11 +78,11 @@ export async function createMessage(
         let name: string;
         const decorationName = getAvatarDecorationName(avatarDecoration);
         if (!decorationName) {
-          name = `**${translate('info.avatar.server_decoration')}**`;
+          name = translate('info.avatar.server_decoration');
         } else {
-          name = `**${translate('info.avatar.server_decoration_named', {name: decorationName})}**`;
+          name = translate('info.avatar.server_decoration_named', {name: decorationName});
         }
-        description.push(Markup.url(name, `<${avatarDecoration.url}>`));
+        links.push([name, avatarDecoration.url]);
       }
       if (user.user.avatarDecorationData) {
         const avatarDecoration = await UserAvatarDecorations.getOrFetch(
@@ -92,15 +91,15 @@ export async function createMessage(
         let name: string;
         const decorationName = getAvatarDecorationName(avatarDecoration);
         if (!decorationName) {
-          name = `**${translate('info.avatar.user_decoration')}**`;
+          name = translate('info.avatar.user_decoration');
         } else {
-          name = `**${translate('info.avatar.user_decoration_named', {name: decorationName})}**`;
+          name = translate('info.avatar.user_decoration_named', {name: decorationName});
         }
-        description.push(Markup.url(name, `<${avatarDecoration.url}>`));
+        links.push([name, avatarDecoration.url]);
       }
     } else {
       if (user.avatar) {
-        description.push(Markup.url(`**${translate('info.avatar.user')}**`, `<${user.avatarUrl}>`));
+        links.push([translate('info.avatar.user'), user.avatarUrl]);
       }
       if (user.avatarDecorationData) {
         const avatarDecoration = await UserAvatarDecorations.getOrFetch(
@@ -109,14 +108,14 @@ export async function createMessage(
         let name: string;
         const decorationName = getAvatarDecorationName(avatarDecoration);
         if (!decorationName) {
-          name = `**${translate('info.avatar.user_decoration')}**`;
+          name = translate('info.avatar.user_decoration');
         } else {
-          name = `**${translate('info.avatar.user_decoration_named', {name: decorationName})}**`;
+          name = translate('info.avatar.user_decoration_named', {name: decorationName});
         }
-        description.push(Markup.url(name, `<${avatarDecoration.url}>`));
+        links.push([name, avatarDecoration.url]);
       }
     }
-    payload.description = description.join(', ');
+    payload.links = links;
   }
 
   if (args.default) {

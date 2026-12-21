@@ -5672,30 +5672,52 @@ function quoteAuthorBody(value: RestOptions.MediaICreateQuoteAuthor) {
   };
 }
 
+function quoteEmbedBody(embed: RestOptions.MediaICreateQuoteEmbed) {
+  return {
+    author: embed.author,
+    author_icon_url: embed.authorIconUrl,
+    color: embed.color,
+    description: embed.description,
+    fields: embed.fields,
+    footer: embed.footer,
+    footer_icon_url: embed.footerIconUrl,
+    image_url: embed.imageUrl,
+    thumbnail_url: embed.thumbnailUrl,
+    timestamp: embed.timestamp,
+    title: embed.title,
+    url: embed.url,
+  };
+}
+
+function quoteContentBody(options: RestOptions.MediaICreateQuoteContent) {
+  return {
+    components: options.components,
+    content: options.content,
+    embeds: options.embeds?.map(quoteEmbedBody),
+    media: options.media,
+    poll: options.poll,
+    timestamp: options.timestamp,
+  };
+}
+
 // what the api draws, shared by `quote` and a server report's image of the reported message
 function quoteBody(options: RestOptions.MediaICreateQuote) {
-  const embed = options.embed;
   const author = quoteAuthorBody;
   const reply = options.reply;
+  const invocation = options.invocation;
   return {
+    ...quoteContentBody(options),
     attachments: options.attachments,
     author: author(options.author),
     compact: options.compact,
-    components: options.components,
-    content: options.content,
     edited: options.edited,
-    embed: (embed) ? {
-      author: embed.author,
-      color: embed.color,
-      description: embed.description,
-      fields: embed.fields,
-      footer: embed.footer,
-      image_url: embed.imageUrl,
-      thumbnail_url: embed.thumbnailUrl,
-      title: embed.title,
-    } : undefined,
+    embed: options.embed && quoteEmbedBody(options.embed),
+    forwarded: options.forwarded && quoteContentBody(options.forwarded),
     image_url: options.imageUrl || undefined,
+    image_spoiler: options.imageSpoiler,
+    invocation: invocation && {name: invocation.name, avatar_url: invocation.avatarUrl, command: invocation.command},
     light: options.light,
+    theme: options.theme,
     mentions: options.mentions,
     name_color: options.nameColor || undefined,
     portrait_url: options.portraitUrl || undefined,
@@ -5706,7 +5728,6 @@ function quoteBody(options: RestOptions.MediaICreateQuote) {
       content: reply.content,
       deleted: reply.deleted,
     } : undefined,
-    timestamp: options.timestamp,
   };
 }
 
@@ -17032,6 +17053,17 @@ export async function searchWikihowRandom(
       method: HTTPMethods.GET,
       path: Api.SEARCH_WIKIHOW_RANDOM,
     },
+  });
+}
+
+
+export async function searchWikipedia(
+  context: RequestContext,
+  options: RestOptions.SearchWikipedia,
+): Promise<{article: RestResponsesRaw.WikipediaArticle | null}> {
+  return request(context, {
+    query: {query: options.query, language: options.language},
+    route: {method: HTTPMethods.GET, path: Api.SEARCH_WIKIPEDIA},
   });
 }
 
