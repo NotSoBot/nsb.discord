@@ -22,6 +22,7 @@ export const PREVIEW: RestOptions.CommandPreview = {
 };
 
 export interface CommandArgs {
+  png?: boolean,
   amount?: number,
   iterations?: number,
   notransparency?: boolean,
@@ -41,7 +42,7 @@ export function createJob(
 }
 
 export function createMediascript(args: CommandArgs, chain: Mediascript.MediascriptChain) {
-  return Mediascript.line('glitch', chain.key, {
+  return Mediascript.line(args.png ? 'pngglitch' : 'glitch', chain.key, {
     amount: args.amount,
     iterations: args.iterations,
     keep_transparency: !args.notransparency,

@@ -56,12 +56,12 @@ export enum ApiEventsSpewerEvents {
   RESYNC = 'resync',
 }
 
-// wait between reconnects, every attempt past the end uses the last one
-const RECONNECT_DELAYS = [1000, 2000, 5000, 10000, 30000];
+// Minimum waits. A short-lived READY/RESUMED during recovery shouldn't reset backoff.
+const RECONNECT_DELAYS = [2000, 10000, 30000, 60000];
 const RECONNECT_DELAY_MAX = RECONNECT_DELAYS[RECONNECT_DELAYS.length - 1];
-// every cluster drops at once when the api restarts, so spread the reconnects out by up to this much (or the delay
-// itself, if longer) instead of all hitting it together
-const RECONNECT_JITTER_MIN = 5000;
+const RECONNECT_SLOT = 400;
+const RECONNECT_JITTER = 80;
+const SESSION_STABLE_AFTER = 60000;
 const HANDSHAKE_TIMEOUT = 15 * 1000;
 // from the socket opening to READY/RESUMED (HELLO, then our IDENTIFY or RESUME)
 const SESSION_TIMEOUT = 15 * 1000;
@@ -97,6 +97,8 @@ export interface ApiGatewayRequest {
 export type ApiEventsPhase = 'idle' | 'connecting' | 'handshaking' | 'ready' | 'backoff' | 'ended';
 
 export interface ApiEventsShards {
+  clusterCount: number,
+  clusterId: number,
   shardCount: number,
   shardEnd: number,
   shardStart: number,
@@ -119,6 +121,7 @@ export class ApiEventsSpewer extends EventSpewer {
   missedEvents: boolean = false;
   pendingResponses: Array<{createdAt: number, d: any}> = [];
   phase: ApiEventsPhase = 'idle';
+  readySince: number = 0;
   reconnectAttempts: number = 0;
   reconnectTimeout = new Timers.Timeout();
   sessionTimeout = new Timers.Timeout();
@@ -156,11 +159,10 @@ export class ApiEventsSpewer extends EventSpewer {
   }
 
   connect(): void {
-    if (this.ended || !this.shards) {
+    // The retry timer clears hasStarted before calling us. Never preempt it or an in-flight connection.
+    if (this.ended || !this.shards || this.socket || this.reconnectTimeout.hasStarted) {
       return;
     }
-    this.reconnectTimeout.stop();
-    this.cleanupSocket();
 
     let socket: WebSocket;
     try {
@@ -191,9 +193,10 @@ export class ApiEventsSpewer extends EventSpewer {
       socket.terminate();
     });
     socket.on('open', () => {
-      if (socket === this.socket) {
-        this.setPhase('handshaking');
+      if (socket !== this.socket) {
+        return;
       }
+      this.setPhase('handshaking');
       this.flushPendingResponses();
       this.armSessionTimeout(socket);
     });
@@ -293,7 +296,7 @@ export class ApiEventsSpewer extends EventSpewer {
     markApiReachable();
     this.sessionTimeout.stop();
     this.missedEvents = false;
-    this.reconnectAttempts = 0;
+    this.readySince = performance.now();
     this.lastReportedAt = 0;
   }
 
@@ -343,6 +346,9 @@ export class ApiEventsSpewer extends EventSpewer {
       return;
     }
 
+    if (phase === 'ready' && performance.now() - this.readySince >= SESSION_STABLE_AFTER) {
+      this.reconnectAttempts = 0;
+    }
     let delay = RECONNECT_DELAYS[Math.min(this.reconnectAttempts, RECONNECT_DELAYS.length - 1)];
     this.reconnectAttempts++;
 
@@ -373,10 +379,17 @@ export class ApiEventsSpewer extends EventSpewer {
 
   // returns how long it'll actually wait, with the jitter
   scheduleReconnect(delay: number): number {
-    if (this.ended) {
+    if (this.ended || !this.shards || this.socket || this.reconnectTimeout.hasStarted) {
       return 0;
     }
-    const wait = delay + Math.floor(Math.random() * Math.max(delay, RECONNECT_JITTER_MIN));
+    // All clusters share the gateway's per-IP allowance (30 upgrades/10s, 8 pending token checks).
+    // Use the same wall clock across processes, even for uneven disconnects and repeated failures.
+    // 160 clusters get one slot each per 64s, at most 26 scheduled upgrades in any 10s.
+    const { clusterCount, clusterId } = this.shards;
+    const cycle = clusterCount * RECONNECT_SLOT;
+    const offset = clusterId * RECONNECT_SLOT;
+    const position = (Date.now() + delay) % cycle;
+    const wait = delay + (offset - position + cycle) % cycle + Math.floor(Math.random() * RECONNECT_JITTER);
     this.setPhase('backoff');
     this.reconnectTimeout.start(wait, () => this.connect());
     return wait;

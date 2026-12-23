@@ -2445,7 +2445,7 @@ export function mediaUrls(
       if (context instanceof Interaction.InteractionContext) {
         if (context.data.resolved && context.data.resolved.attachments && context.data.resolved.attachments) {
           for (let [attachmentId, attachment] of context.data.resolved.attachments) {
-            urls.push(attachment.url);
+            if (!isFileAttachment(attachment, mediaSearchOptions.skipFiles)) urls.push(attachment.url);
           }
         }
       } else if (context instanceof Command.Context) {

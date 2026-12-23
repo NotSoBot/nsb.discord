@@ -4,8 +4,9 @@ import {
   Permissions,
 } from 'detritus-client/lib/constants';
 
-import { I18n } from '../../../../utils';
+import { Formatter, I18n } from '../../../../utils';
 
+import { VoiceEffectOption } from '../../../voiceeffect';
 import { BaseSlashCommand } from '../../basecommand';
 
 import { MediaAVAudioAutotuneCommand } from './autotune';
@@ -38,6 +39,9 @@ export default class MediaAVPitchGroupCommand extends BaseSlashCommand {
         new MediaAVAudioAutotuneCommand(),
         new MediaAVAudioMultiPitchCommand(),
         new MediaAVAudioPitchCommand(),
+        new VoiceEffectOption(Formatter.Commands.MediaAVManipulationAudio4orm),
+        new VoiceEffectOption(Formatter.Commands.MediaAVManipulationAudioOrangeVocoder),
+        new VoiceEffectOption(Formatter.Commands.MediaAVManipulationAudioVocodex),
         new MediaAVAudioVocoderChordCommand(),
         new MediaAVAudioVocoderMelodyCommand(),
         new MediaAVAudioVocoderCommand(),

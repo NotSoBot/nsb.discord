@@ -427,7 +427,13 @@ const cluster = new ClusterClient('', {
   await runStartupStage('listeners', async () => {
     connectAllListeners(cluster);
     connectAllStores(cluster);
-    ApiEventsClient.start({shardCount: cluster.shardCount, shardEnd: cluster.shardEnd, shardStart: cluster.shardStart});
+    ApiEventsClient.start({
+      clusterCount: cluster.manager?.clusterCount || 1,
+      clusterId: cluster.clusterId,
+      shardCount: cluster.shardCount,
+      shardEnd: cluster.shardEnd,
+      shardStart: cluster.shardStart,
+    });
   });
 
   log.debug('cluster ran', cluster.ran);

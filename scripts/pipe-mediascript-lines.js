@@ -56,6 +56,7 @@ const STRING_SAMPLES = {
 };
 // args with their own words that no command lists as choices
 const SAMPLE_OVERRIDES = {
+  'media.av.manipulation.audio.vocoder': {engine: 'audacity', bands: 40, gain: 0.5, urls: [INPUT, SAMPLE('music.mp3')]},
   'media.iv.manipulation.face.above': {faces: [0], size: 1.5},
   'media.iv.manipulation.ripple': {type: 'BLEND'},
   'media.iv.manipulation.timecode.vegas': {type: 'drop', x: 'left', y: 'top'},
@@ -176,7 +177,16 @@ for (const key of Object.keys(Commands).sort()) {
     results.push({...result, sample: 'none', code: null, error: 'no createMediascript'});
     continue;
   }
-  const fields = (files[key]) ? parseCommandArgs(fs.readFileSync(path.join(COMMANDS_SOURCE, `${files[key]}.ts`), 'utf8')) : null;
+  if (formatter.engine && ['4orm', 'orangevocoder', 'vocodex'].includes(formatter.engine)) {
+    for (const sample of ['required', 'all']) {
+      const args = sample === 'required' ? {urls: [INPUT]} : {urls: [INPUT, SAMPLE('music.mp3')], preset: formatter.engine === '4orm' ? '31' : '0'};
+      if (sample === 'all' && formatter.engine !== '4orm') args.gain = 0.5;
+      results.push({...result, sample, args, ...createLines(formatter, args)});
+    }
+    continue;
+  }
+  const source = formatter === Commands.MediaIVManipulationGlitchPNG ? files.MediaIVManipulationGlitch : files[key];
+  const fields = source ? parseCommandArgs(fs.readFileSync(path.join(COMMANDS_SOURCE, `${source}.ts`), 'utf8')) : null;
   if (!fields) {
     results.push({...result, sample: 'none', code: null, error: 'CommandArgs not found'});
     continue;

@@ -15,9 +15,10 @@ export class MediaIVGlitchCommand extends BaseInteractionImageOrVideoCommandOpti
   };
   name = COMMAND_NAME;
 
-  constructor() {
+  constructor(png = false) {
     super({
       options: [
+        ...(png ? [] : [{name: 'png', description: 'Glitch PNG scanlines', type: Boolean}]),
         {name: 'amount', description: 'Glitch Amount (1..99) (Default: Random)', ...I18n.optionLocalizations('commands.media_iv.fun.glitch.amount'), type: Number},
         {name: 'iterations', description: 'Glitch Iterations (1..115) (Default: Random)', ...I18n.optionLocalizations('commands.media_iv.fun.glitch.iterations'), type: Number},
         {name: 'notransparency', description: 'Do not keep transparency', ...I18n.optionLocalizations('commands.media_iv.fun.glitch.notransparency'), type: Boolean},

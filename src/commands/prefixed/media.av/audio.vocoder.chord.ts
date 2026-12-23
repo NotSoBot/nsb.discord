@@ -13,7 +13,7 @@ export default class AudioVocoderChordCommand extends BaseMediaCommand {
     super(client, {
       name: COMMAND_NAME,
 
-      aliases: ['chordvocoder', 'audio vocoderchord', 'a vocoderchord'],
+      aliases: ['chordvocoder', 'vocoder chord', 'audio vocoder chord', 'audio vocoderchord', 'a vocoderchord'],
       args: [
         {name: 'synth', aliases: ['s'], type: Parameters.oneOf({choices: MediaAudioVocoderSynths, descriptions: MediaAudioVocoderSynthsToText})},
         {name: 'bands', aliases: ['b'], type: Number, metadata: {description: '1 to 512'}},

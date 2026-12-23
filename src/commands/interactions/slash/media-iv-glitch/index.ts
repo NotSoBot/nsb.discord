@@ -14,6 +14,7 @@ import { MediaIVE2ECommand } from './e2e';
 import { MediaIVE2FCommand } from './e2f';
 import { MediaIVExoCommand } from './exo';
 import { MediaIVGlitchCommand } from './glitch';
+import { MediaIVGlitchPNGCommand } from './png';
 import { MediaIVGlitchGifCommand } from './glitch-gif';
 import { MediaIVGrainCommand } from './grain';
 import { MediaIVJPEGCommand } from './jpeg';
@@ -53,6 +54,7 @@ export default class MediaIVGlitchGroupCommand extends BaseSlashCommand {
         new MediaIVE2FCommand(),
         new MediaIVExoCommand(),
         new MediaIVGlitchCommand(),
+        new MediaIVGlitchPNGCommand(),
         new MediaIVGlitchGifCommand(),
         new MediaIVGrainCommand(),
         new MediaIVJPEGCommand(),

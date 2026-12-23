@@ -1241,10 +1241,31 @@ export namespace RestOptions {
     semitones?: number,
   }
 
+  export interface MediaAVManipulationAudioVoiceEffect extends MediaBaseOptionsMultiple {
+    bpm?: number,
+    chorus?: boolean,
+    motion?: boolean,
+    tone?: string,
+    melody?: string,
+    midiUrl?: string,
+    gain?: number,
+    engine: '4orm' | 'orangevocoder' | 'vocodex',
+    notes?: string,
+    preset?: string,
+  }
+
   export interface MediaAVManipulationAudioVocoder extends MediaBaseOptionsMultiple {
+    gain?: number,
     bands?: number,
     chord?: string,
+    distance?: number,
+    engine?: string,
+    noise?: number,
+    radar?: number,
+    radarFreq?: number,
+    side?: string,
     synth?: string,
+    track?: number,
   }
 
   export interface MediaAVManipulationAudioVocoderMelody extends MediaBaseOptions {
@@ -2243,6 +2264,7 @@ export namespace RestOptions {
   }
 
   export interface MediaIVManipulationGlitch extends MediaBaseOptions {
+    png?: boolean,
     amount?: number,
     iterations?: number,
     keepTransparency?: boolean,

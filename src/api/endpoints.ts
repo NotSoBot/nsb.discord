@@ -313,6 +313,8 @@ export const Api = Object.freeze({
     '/media/av/manipulation/audio/pingpong',
   MEDIA_AV_MANIPULATION_AUDIO_PITCH:
     '/media/av/manipulation/audio/pitch',
+  MEDIA_AV_MANIPULATION_AUDIO_VOICE_EFFECT:
+    '/media/av/manipulation/audio/voice-effect',
   MEDIA_AV_MANIPULATION_AUDIO_VOCODER:
     '/media/av/manipulation/audio/vocoder',
   MEDIA_AV_MANIPULATION_AUDIO_VOCODER_MELODY:

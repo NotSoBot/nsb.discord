@@ -4678,6 +4678,36 @@ export async function mediaAVManipulationAudioGapper(
 }
 
 
+export async function mediaAVManipulationAudioVoiceEffect(
+  context: RequestContext,
+  options: RestOptions.MediaAVManipulationAudioVoiceEffect,
+): Promise<RestResponsesRaw.JobResponse> {
+  return request(context, {
+    body: {
+      bpm: options.bpm,
+      carrier_gain: options.gain,
+      chorus: options.chorus,
+      engine: options.engine,
+      melody: options.melody,
+      midi_url: options.midiUrl,
+      motion: options.motion,
+      max_file_size: getDefaultMaxFileSize(context, options),
+      notes: options.notes,
+      preset: options.preset,
+      tone: options.tone,
+      safe: options.safe,
+      urls: options.urls,
+    },
+    file: options.file,
+    files: options.files,
+    route: {
+      method: HTTPMethods.POST,
+      path: Api.MEDIA_AV_MANIPULATION_AUDIO_VOICE_EFFECT,
+    },
+  });
+}
+
+
 export async function mediaAVManipulationAudioVocoder(
   context: RequestContext,
   options: RestOptions.MediaAVManipulationAudioVocoder,
@@ -4685,10 +4715,18 @@ export async function mediaAVManipulationAudioVocoder(
   const maxFileSize = getDefaultMaxFileSize(context, options);
   const body = {
     bands: options.bands,
+    carrier_gain: options.gain,
     chord: options.chord,
+    distance: options.distance,
+    engine: options.engine,
     max_file_size: maxFileSize,
+    noise: options.noise,
+    radar: options.radar,
+    radar_freq: options.radarFreq,
     safe: options.safe,
+    side: options.side,
     synth: options.synth,
+    track: options.track,
     urls: options.urls,
   };
   return request(context, {
@@ -7876,6 +7914,7 @@ export async function mediaIVManipulationGlitch(
     iterations: options.iterations,
     keep_transparency: options.keepTransparency,
     max_file_size: maxFileSize,
+    png: options.png,
     safe: options.safe,
     seed: options.seed,
     url: options.url,

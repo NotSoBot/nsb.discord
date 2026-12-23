@@ -1709,6 +1709,17 @@ export const MediaAudioMultiPitchEnginesToText: Record<MediaAudioMultiPitchEngin
 });
 
 
+export enum MediaAudioVocoderEngines {
+  ZERIUS = 'zerius',
+  AUDACITY = 'audacity',
+}
+
+export enum MediaAudioVocoderSides {
+  BOTH = 'both',
+  RIGHT = 'right',
+}
+
+
 // the sounds a vocoder's chord is played with
 export enum MediaAudioVocoderSynths {
   CHOIR = 'CHOIR',

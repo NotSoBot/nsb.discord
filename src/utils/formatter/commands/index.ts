@@ -103,6 +103,7 @@ import * as MediaAVManipulationAudioEqualizer from './media.av.manipulation.audi
 import * as MediaAVManipulationAudioFlanger from './media.av.manipulation.audio.flanger';
 import * as MediaAVManipulationAudioGapper from './media.av.manipulation.audio.gapper';
 import * as MediaAVManipulationAudioMultiPitch from './media.av.manipulation.audio.multipitch';
+import { MediaAVManipulationAudio4orm, MediaAVManipulationAudioOrangeVocoder, MediaAVManipulationAudioVocodex } from './media.av.manipulation.audio.voiceeffect';
 import * as MediaAVManipulationAudioVocoder from './media.av.manipulation.audio.vocoder';
 import * as MediaAVManipulationAudioVocoderChord from './media.av.manipulation.audio.vocoder.chord';
 import * as MediaAVManipulationAudioVocoderMelody from './media.av.manipulation.audio.vocoder.melody';
@@ -254,6 +255,7 @@ import * as MediaIVManipulationFlop from './media.iv.manipulation.flop';
 import * as MediaIVManipulationGiggles from './media.iv.manipulation.giggles';
 import * as MediaIVManipulationGlass from './media.iv.manipulation.glass';
 import * as MediaIVManipulationGlitch from './media.iv.manipulation.glitch';
+import * as MediaIVManipulationGlitchPNG from './media.iv.manipulation.glitch.png';
 import * as MediaIVManipulationGlitchAnimated from './media.iv.manipulation.glitch.animated';
 import * as MediaIVManipulationGlobe from './media.iv.manipulation.globe';
 import * as MediaIVManipulationGlow from './media.iv.manipulation.glow';
@@ -998,6 +1000,9 @@ export {
   MediaAVManipulationAudioFlanger,
   MediaAVManipulationAudioGapper,
   MediaAVManipulationAudioMultiPitch,
+  MediaAVManipulationAudio4orm,
+  MediaAVManipulationAudioOrangeVocoder,
+  MediaAVManipulationAudioVocodex,
   MediaAVManipulationAudioVocoder,
   MediaAVManipulationAudioVocoderChord,
   MediaAVManipulationAudioVocoderMelody,
@@ -1149,6 +1154,7 @@ export {
   MediaIVManipulationGiggles,
   MediaIVManipulationGlass,
   MediaIVManipulationGlitch,
+  MediaIVManipulationGlitchPNG,
   MediaIVManipulationGlitchAnimated,
   MediaIVManipulationGlobe,
   MediaIVManipulationGlow,

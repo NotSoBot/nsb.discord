@@ -286,19 +286,50 @@ test('long details fall back to the full response file without leaving oversized
   assert.equal(nodes(wire(message), 24).length, 0);
 });
 
-test('temporary media keeps its gallery and expiry next to the file menu', async t => {
+test('temporary media puts the file menu beside the details and keeps them after reupload', async t => {
   const {ctx} = setup(t, Display.DEFAULT, true);
   const cdn = 'https://cdn.nsb.gg/sample.png';
-  const {message} = await createMediaReplyMessage(ctx, null, {
-    filename: 'sample.png', mimetype: 'image/png', extension: 'png', width: 1024, height: 768, size: 12345,
-    storage: {id: 'sample', temporary: true, expires_at: '2030-01-01T00:00:00Z', urls: {cdn, vanity: 'https://nsb.gg/sample'}},
-  });
+  const metadata = {mimetype: 'image/png', extension: 'png', width: 1024, height: 768, size: 12345};
+  const storage = {id: 'sample', temporary: true, expires_at: '2030-01-01T00:00:00Z', urls: {cdn, vanity: 'https://nsb.gg/sample'}};
+  const {message} = await createMediaReplyMessage(ctx, null, {...metadata, storage, took: 46100});
   const body = wire(message);
   assert.equal(nodes(body, 12)[0].items[0].media.url, cdn);
   assert.match(JSON.stringify(body), /expire/i);
+  const section = nodes(body, 9)[0];
+  assert.match(section.components[0].content, /^-# 1024x768, .*46\.1/);
+  assert.equal(section.accessory.type, 25);
+  assert.equal(nodes(body, 1).length, 0);
   assert.equal(nodes(body, 26)[0].url, cdn);
   assert.equal(nodes(body, 26)[1].custom_id, 'make-permanent-using-nitro.sample');
   assert.equal(disableStaleComponents(body.components).disabled, 0);
+
+  const click = press(nodes(body, 26)[1].custom_id).ctx;
+  const container = new Structures.ComponentContainer({}, body.components[0]);
+  click.interaction.message = {components: [container]};
+  click.interaction.createMessage = async () => {};
+  click.client.rest = {get: async () => new Response('sample')};
+  t.mock.method(api, 'fetchFile', async () => ({...storage, metadata, user, filename_safe_base: 'sample'}));
+  t.mock.method(api, 'deleteFile', async () => {});
+  t.mock.method(settings, 'getOrFetchByUserId', async () => ({response_display: Display.DEFAULT}));
+  t.mock.method(require('../lib/tempfiles'), 'hasTempDiskSpace', async () => true);
+  const edits = [];
+  click.interaction.editOrRespond = async options => edits.push(wire(options));
+  await require('../lib/listeners/components').default.makePermanentUsingNitro(click, storage.id);
+  assert.equal(edits.length, 1);
+  assert.equal(nodes(edits[0], 10).at(-1).content, section.components[0].content);
+  assert.equal(nodes(edits[0], 25).length, 0);
+});
+
+test('temporary media keeps the file menu in a row when details are hidden', async t => {
+  const {ctx} = setup(t, Display.DEFAULT, true);
+  const {message} = await createMediaReplyMessage(ctx, null, {
+    mimetype: 'image/png', size: 12345, hideDetails: true,
+    storage: {id: 'sample', temporary: true, urls: {cdn: 'https://cdn.nsb.gg/sample.png'}},
+  });
+  const body = wire(message);
+  assert.equal(nodes(body, 9).length, 0);
+  assert.equal(nodes(body, 1)[0].components[0].type, 25);
+  assert.equal(nodes(body, 26).length, 2);
 });
 
 test('.help color keeps usage visible above aliases and examples', async t => {
@@ -314,6 +345,37 @@ test('.help color keeps usage visible above aliases and examples', async t => {
   assert.match(JSON.stringify(body), /#6A5ACD/);
   if (native) assert.ok(nodes(body, 24)[0].items.some(item => item.label === 'Examples'));
 });
+
+for (const display of [Display.DEFAULT, Display.LEGACY, Display.NO_EMBED]) {
+  test('voice effect help explains custom carriers and credits the original tags without pinging, display ' + display, async t => {
+    const {ctx, sent} = setup(t, display, true);
+    ctx.prefix = '.';
+    const help = new (require('../lib/commands/prefixed/utils/help').default)({});
+    const tags = {vocodex: 'Vocodex', '4orm': '4ormulator', orangevocoder: 'Orange Vocoder'};
+    ctx.commandClient.commands = Object.keys(tags).map(name => new (require('../lib/commands/prefixed/media.av/audio.' + name).default)({}));
+    for (const [name, tag] of Object.entries(tags)) {
+      const {parsed, errors} = await help.getArgs({prefix: '.', content: name}, ctx);
+      assert.deepEqual(errors, {});
+      await help.run(ctx, parsed);
+      const body = sent.at(-1);
+      assert.deepEqual(body.allowed_mentions.parse, []);
+      const text = body.content || body.embeds?.[0].description || nodes(body, 10).map(node => node.content).join('\n');
+      assert.ok(text.includes(`<@1260003107681730642> (original ${tag} tag)`));
+      const intro = text.split('**Examples**')[0];
+      assert.match(intro, /custom carrier/i);
+      assert.match(intro, /voice first and music second/i);
+      assert.match(intro, /both URLs/);
+      if (name === '4orm') {
+        assert.match(intro, /Only presets 30, 31 and 32/);
+        assert.doesNotMatch(text, /-gain|-notes/);
+        assert.match(text, /voice\.mp3> <https:.*music\.mp3> -preset 31\n4orm -preset 31/);
+      } else {
+        assert.match(intro, /-gain/);
+        assert.match(text, /voice\.mp3> <https:.*music\.mp3>\n(?:vocodex|orangevocoder) -gain 0\.5/);
+      }
+    }
+  });
+}
 
 test('gallery lookup returns all images in a folded section or its inline fallback', () => {
   const urls = ['https://example.org/1.png', 'https://example.org/2.png'];

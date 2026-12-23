@@ -88,6 +88,7 @@ export interface CommandCredit {
 export interface CommandMetadata {
   category: CommandCategories,
   credits?: Array<CommandCredit>,
+  creditsFor?: string,
   description?: string,
   examples?: Array<string>,
   id?: string,

@@ -790,7 +790,11 @@ function findReuploadText(
         text.spoiler = !!item.spoiler;
       }
     }
-    const textOf = (child: unknown) => (child instanceof Structures.ComponentTextDisplay) ? child.content : null;
+    const textOf = (child: unknown) => {
+      // Replies with a file menu put the details in a section. Older replies use a plain text display.
+      const line = child instanceof Structures.ComponentSection ? child.components.first() : child;
+      return line instanceof Structures.ComponentTextDisplay ? line.content : null;
+    };
     const above = children.slice(0, mediaIndex).map(textOf).filter((x): x is string => !!x);
     if (1 < above.length) {
       text.content = above[0];

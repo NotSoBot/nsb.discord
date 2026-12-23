@@ -2052,6 +2052,14 @@ export async function mediaAVManipulationAudioGapper(
 }
 
 
+export async function mediaAVManipulationAudioVoiceEffect(
+  context: RequestContext,
+  options: RestOptions.MediaAVManipulationAudioVoiceEffect,
+) {
+  return raw.mediaAVManipulationAudioVoiceEffect(context, options);
+}
+
+
 export async function mediaAVManipulationAudioVocoder(
   context: RequestContext,
   options: RestOptions.MediaAVManipulationAudioVocoder,

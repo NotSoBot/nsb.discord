@@ -840,8 +840,9 @@ export class BaseInteractionMediasCommandOption extends BaseInteractionCommandOp
   maxAmount = 2;
   minAmount = 0;
 
-  constructor(data: Partial<Interaction.InteractionCommandOptionOptions> & {maxAmount?: number, minAmount?: number}) {
+  constructor(data: Partial<Interaction.InteractionCommandOptionOptions> & {maxAmount?: number, minAmount?: number}, mediaSearchOptions: FindMediaUrlOptions = {}) {
     const mediaUrls = Parameters.mediaUrls({
+      ...mediaSearchOptions,
       maxAmount: data.maxAmount,
       minAmount: data.minAmount,
     });

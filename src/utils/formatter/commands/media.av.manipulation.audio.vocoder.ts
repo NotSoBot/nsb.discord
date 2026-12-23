@@ -2,6 +2,7 @@ import { Command, Interaction } from 'detritus-client';
 
 import { mediaAVManipulationAudioVocoder } from '../../../api';
 import type { RestOptions } from '../../../api/types';
+import { MediaAudioVocoderEngines, MediaAudioVocoderSides } from '../../../constants';
 import { DefaultParameters, jobReply } from '../../../utils';
 import * as Mediascript from '../mediascript';
 
@@ -23,6 +24,14 @@ export const PREVIEW: RestOptions.CommandPreview = {
 
 export interface CommandArgs {
   bands?: number,
+  gain?: number,
+  distance?: number,
+  engine?: MediaAudioVocoderEngines,
+  noise?: number,
+  radar?: number,
+  radarFreq?: number,
+  side?: MediaAudioVocoderSides,
+  track?: number,
   // the voice first (it keeps its video), then the music it sings
   urls: Array<string>,
 }
@@ -42,7 +51,17 @@ export function createMediascript(args: CommandArgs, chain: Mediascript.Mediascr
     return null;
   }
   // the piped media is the voice, the second one the sound it sings with
-  return Mediascript.line('vocoder', chain.key, chain.load(args.urls[1]), {bands: args.bands});
+  return Mediascript.line('vocoder', chain.key, chain.load(args.urls[1]), {
+    engine: args.engine,
+    bands: args.bands,
+    carrier_gain: args.gain,
+    distance: args.distance,
+    track: args.track,
+    noise: args.noise,
+    radar: args.radar,
+    radar_freq: args.radarFreq,
+    side: args.side,
+  });
 }
 
 export async function createMessage(

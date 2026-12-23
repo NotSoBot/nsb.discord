@@ -4775,8 +4775,17 @@ export async function createMediaReplyMessage(
         }
         container.addTextDisplay({content: `-# **${warning.join(' ')}**`});
       }
+      // Put the temporary file menu beside the details, leaving result controls in their own rows.
+      let fileMenu: ComponentOverflowMenu | undefined;
+      if (reuploadButton?.customId && !reuploadButton.disabled && options.storage && options.storage.urls.cdn.length <= 512) {
+        fileMenu = new ComponentOverflowMenu();
+        fileMenu.createItem({label: translate('media.open_file'), url: options.storage.urls.cdn}).customId = undefined;
+        fileMenu.createItem({label: translate('media.make_permanent'), customId: reuploadButton.customId});
+        reuploadButton = null;
+      }
       if (showDetails) {
-        container.addTextDisplay({content: `-# ${footer}`});
+        const details = fileMenu ? container.createSection({accessory: fileMenu}) : container;
+        details.addTextDisplay({content: `-# ${footer}`});
       }
 
       if (actions) {
@@ -4784,13 +4793,8 @@ export async function createMediaReplyMessage(
           container.addActionRow(row);
         }
       }
-      // Temporary uploads keep their expiry warning and direct download. Put the
-      // secondary file actions together, leaving Undo and result controls visible.
-      if (reuploadButton?.customId && !reuploadButton.disabled && options.storage && options.storage.urls.cdn.length <= 512) {
-        const menu = container.createActionRow().createOverflowMenu();
-        menu.createItem({label: translate('media.open_file'), url: options.storage.urls.cdn}).customId = undefined;
-        menu.createItem({label: translate('media.make_permanent'), customId: reuploadButton.customId});
-        reuploadButton = null;
+      if (fileMenu && !showDetails) {
+        container.createActionRow().addOverflowMenu(fileMenu);
       }
       const buttons = [reuploadButton, ...(options.buttons || [])].filter((x): x is ComponentButton => !!x);
       if (buttons.length) {

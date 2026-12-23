@@ -135,11 +135,12 @@ export default class HelpCommand extends BaseCommand {
             description.push(`**${translate('help.category')}**: ${CommandCategoryNames[metadata.category] || toTitleCase(metadata.category)}`);
             description.push(`**NSFW**: ${translate((metadata.nsfw) ? 'common.yes' : 'common.no')}`);
             if (metadata.credits && metadata.credits.length) {
-              // mentions in embeds don't ping
-              description.push(`**${translate('help.credits')}**: ${metadata.credits.map((credit) => {
+              const credits = metadata.credits.map((credit) => {
                 const who = (credit.id) ? `<@${credit.id}>` : credit.name;
                 return (credit.url) ? `${who} ([${new URL(credit.url).hostname}](${credit.url}))` : who;
-              }).join(', ')}`);
+              }).join(', ');
+              const contribution = metadata.creditsFor ? ` (${metadata.creditsFor})` : '';
+              description.push(`**${translate('help.credits')}**: ${credits}${contribution}`);
             }
 
             payload.details!.push({name: translate('common.information'), value: description.join('\n')});
