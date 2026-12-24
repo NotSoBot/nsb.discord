@@ -2,19 +2,32 @@ import { Command, Interaction } from 'detritus-client';
 import { InteractionCallbackTypes } from 'detritus-client/lib/constants';
 import { ComponentContext } from 'detritus-client/lib/utils';
 
+import { PhaseMachine, TransitionTable } from './statemachine';
+
 
 // a confirm prompt (continue/cancel buttons before a destructive action), each button only acts from the state it expects
 //   pending  the buttons are up, nobody answered yet
-//   running  continue was pressed and its work is going (presses are only acknowledged)
+//   running  continue or cancel was pressed and its work is going (presses are only acknowledged)
 //   done     it finished (or errored), or was cancelled. Never runs again, presses are only acknowledged
 //   expired  nobody answered in time
 // pending → running → done, pending → done (cancel), pending → expired (timeout). running → pending only when the
-// continue press couldn't even be acknowledged
+// press couldn't even be acknowledged (nothing ran)
 export type ConfirmerState = 'done' | 'expired' | 'pending' | 'running';
+
+const CONFIRMER_TRANSITIONS: TransitionTable<ConfirmerState> = {
+  pending: ['running', 'done', 'expired'],
+  running: ['done', 'pending'],
+  done: [],
+  expired: [],
+};
 
 
 export class Confirmer {
-  state: ConfirmerState = 'pending';
+  readonly machine = new PhaseMachine<{phase: ConfirmerState}>({
+    name: 'Confirmer',
+    initial: {phase: 'pending'},
+    transitions: CONFIRMER_TRANSITIONS,
+  });
   // the command's, a failed continue shows its error on the prompt (`run`)
   context: Command.Context | Interaction.InteractionContext | null;
 
@@ -22,13 +35,20 @@ export class Confirmer {
     this.context = context || null;
   }
 
+  get state(): ConfirmerState {
+    return this.machine.phase;
+  }
+
+  set state(value: ConfirmerState) {
+    // preserve direct-assignment compatibility by routing through an allowed transition when valid
+    if (this.machine.phase !== value) {
+      this.machine.transition({phase: value});
+    }
+  }
+
   // only moves when it's in `from`, so a double click or a late timeout can't act twice
   transition(from: ConfirmerState, to: ConfirmerState): boolean {
-    if (this.state !== from) {
-      return false;
-    }
-    this.state = to;
-    return true;
+    return this.machine.transitionFrom(from, {phase: to});
   }
 
   // continue: runs `work` once, the press is answered first so slow work doesn't fail the interaction (`work` edits the
@@ -58,12 +78,23 @@ export class Confirmer {
     }
   }
 
-  // cancel: only before continue was pressed
+  // cancel: only before continue was pressed; rolls back to pending if the press itself was never answered
   async cancel(ctx: ComponentContext, work: () => Promise<unknown>): Promise<unknown> {
-    if (!this.transition('pending', 'done')) {
+    if (!this.transition('pending', 'running')) {
       return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
     }
-    return work();
+    try {
+      return await work();
+    } catch(error) {
+      if (!ctx.responded) {
+        this.transition('running', 'pending');
+      } else {
+        this.transition('running', 'done');
+      }
+      throw error;
+    } finally {
+      this.transition('running', 'done');
+    }
   }
 
   // the timeout: only when nobody answered, it never covers a result

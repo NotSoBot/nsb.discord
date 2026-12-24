@@ -38,6 +38,16 @@ export class LoadOnce<K> {
     this.state = {status: 'unloaded'};
   }
 
+  // populates this store from a shared snapshot loaded by a sibling store while respecting `updatedWhileLoading`
+  // and advancing the state to `loaded` if it wasn't already loaded (unless a reset interrupted a load in flight)
+  hydrate<T>(data: T, apply: (data: T, updatedWhileLoading: ReadonlySet<K>) => void): void {
+    apply(data, this.updatedWhileLoading);
+    if (this.state.status !== 'loaded') {
+      this.state = {status: 'loaded'};
+      this.updatedWhileLoading.clear();
+    }
+  }
+
   // whether it's loaded. `fetch` is called right away, `apply` puts its data in (skipping `updatedWhileLoading`'s keys)
   // unless a reset happened meanwhile, the load after it takes over then
   load<T>(fetch: () => Promise<T>, apply: (data: T, updatedWhileLoading: Set<K>) => void): Promise<boolean> {

@@ -663,6 +663,12 @@ export function generateComponents(
         state = 'executing';
         // whether the press's result put its own components (and listener) on the message
         let replaced = false;
+        const priorDisabled = new Map<Record<string, any>, boolean | undefined>();
+        for (const component of walkComponents(components.components)) {
+          if (isTagAction(component) && !component.url) {
+            priorDisabled.set(component, component.disabled);
+          }
+        }
         // reset in a finally, otherwise one failed parse leaves every later click doing nothing
         try {
           disableTagActions(components.components);
@@ -695,6 +701,11 @@ export function generateComponents(
           // never ran. not when the result's own components took over, their listener times out on its own
           const timedOut = (state as ComponentsState) === 'expired';
           state = timedOut ? 'expired' : replaced ? 'locked' : 'idle';
+          if (!timedOut && !replaced) {
+            for (const [component, disabled] of priorDisabled) {
+              component.disabled = disabled;
+            }
+          }
           if (timedOut && !replaced) {
             await expire().catch(() => {});
           }

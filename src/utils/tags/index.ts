@@ -185,6 +185,7 @@ import {
   generateCodeStdin,
   getCodeLanguage,
   getCommandRunSignal,
+  getRecentCachedChannelMessages,
   getSearchProvider,
   getGuildObjectForJSONSerialization,
   htmlDecode,
@@ -2917,6 +2918,68 @@ function normalizeTagResults(main: TagResult, other: TagResult, content: boolean
   for (let page of other.pages) {
     main.pages.push(page);
   }
+}
+
+
+// {messagelastid:random} and {randmessageid} draw from the same history as indexed lookups.
+async function recentMessageId(
+  context: Command.Context | Interaction.InteractionContext,
+  tag: TagResult,
+  channelQuery: string | undefined,
+  index: number,
+): Promise<boolean> {
+  let channel = context.channel;
+  if (channelQuery) {
+    increaseNetworkRequests(tag);
+    channel = findChannel(channelQuery, context);
+    if (!channel || !channel.isText) {
+      return true;
+    }
+  }
+
+  if (channel) {
+    const member = context.member;
+    if (member && !channel.can([Permissions.VIEW_CHANNEL, Permissions.READ_MESSAGE_HISTORY], member)) {
+      throw new TagError(tag.translate('tagscript.you_cannot_view_the_history_of_this'));
+    }
+    if (!channel.canReadHistory) {
+      throw new TagError(tag.translate('tagscript.bot_cannot_view_the_history_of_this'));
+    }
+  } else if (!context.inDm && !context.isBotPresent) {
+    throw new TagError(tag.translate('tagscript.bot_cannot_view_the_history_of_this'));
+  }
+
+  if (index < -1) {
+    return true;
+  }
+
+  // An edit still occupies the original message's place in chat. Slash commands and
+  // lookups in a different channel have no command message there to start from.
+  const channelId = channel?.id ?? context.channelId!;
+  const before = (context instanceof Command.Context && channelId === context.channelId) ? context.messageId : undefined;
+  const amount = (index === -1) ? 100 : index + 1;
+  const found = channel ? getRecentCachedChannelMessages(context, {before, channelId}).slice(0, amount) : [];
+
+  if (found.length < amount) {
+    increaseNetworkRequests(tag);
+    const cursor = found.at(-1)?.id ?? before;
+    const messages = await withDeadline(context, tag, () => context.rest.fetchMessages(channelId, {
+      before: cursor, limit: amount - found.length,
+    }));
+    for (const message of messages.values()) {
+      if (message.interaction && message.hasFlagEphemeral && message.interaction.user.id !== context.userId) {
+        continue;
+      }
+      found.push(message);
+    }
+  }
+
+  if (index === -1 && found.length) {
+    tag.text += randomFromArray(found).id;
+  } else if (found[index]) {
+    tag.text += found[index].id;
+  }
+  return true;
 }
 
 
@@ -6766,198 +6829,23 @@ const ScriptTags = Object.freeze({
   },
 
   [TagFunctions.MESSAGE_LAST_ID]: async (context: Command.Context | Interaction.InteractionContext, arg: string, tag: TagResult): Promise<boolean> => {
-    // get a random message id from the past 100 messages in a channel
     // {messagelastid:NUMBER?|CHANNEL_ID?}
-
     const [ indexQuery, channelQuery ] = split(arg, 2);
-
-    let index: number = 0;
-    if (indexQuery === 'random' || !isNaN(indexQuery as any)) {
-      if (indexQuery === 'random') {
-        index = -1;
-      } else if (!isNaN(indexQuery as any)) {
-        index = parseInt(indexQuery);
-        if (isNaN(index)) {
-          index = 0;
-        }
-      }
+    let index = 0;
+    if (indexQuery === 'random') {
+      index = -1;
+    } else if (!Number.isNaN(Number(indexQuery))) {
+      index = parseInt(indexQuery) || 0;
     }
-
     if (100 <= index) {
       throw new TagError(tag.translate('tagscript.message_index_cannot_be_over_99'));
     }
-
-    let channelId: string = '';
-    let channel: Structures.Channel | null = null;
-    if (channelQuery) {
-      increaseNetworkRequests(tag); // if its a snowflake, just check cache?
-      channel = await findChannel(channelQuery, context);
-      if (!channel || !channel.isText) {
-        return true;
-      }
-      channelId = channel.id;
-    } else {
-      channel = context.channel;
-      channelId = context.channelId!; // we dont get channel objects in dms
-    }
-
-    if (channel) {
-      const member = context.member;
-      if (member && !channel.can([Permissions.VIEW_CHANNEL, Permissions.READ_MESSAGE_HISTORY], member)) {
-        throw new TagError(tag.translate('tagscript.you_cannot_view_the_history_of_this'));
-      }
-      if (!channel.canReadHistory) {
-        throw new TagError(tag.translate('tagscript.bot_cannot_view_the_history_of_this'));
-      }
-    } else if (!context.inDm && !context.isBotPresent) {
-      throw new TagError(tag.translate('tagscript.bot_cannot_view_the_history_of_this'));
-    }
-
-    // maybe dont show the bot's messages?
-
-    const MAX_LIMIT = (index === -1) ? 100 : Math.min(100, index + 1);
-
-    const messagesFound: Array<Structures.Message> = [];
-
-    let before: string | undefined;
-    if (channel) {
-      // maybe make this use not the channel object (for dms)?
-      for (let message of channel.messages.toArray().reverse()) {
-        if (MAX_LIMIT <= messagesFound.length) {
-          break;
-        }
-        if (context instanceof Command.Context && message.id === context.messageId) {
-          continue;
-        }
-        if (message.interaction && message.hasFlagEphemeral && message.interaction.user.id !== context.userId) {
-          continue;
-        }
-        messagesFound.push(message);
-        before = message.id;
-      }
-    }
-
-    if (messagesFound.length < MAX_LIMIT) {
-      increaseNetworkRequests(tag);
-
-      const limit = MAX_LIMIT - messagesFound.length;
-      const messages = await withDeadline(context, tag, () => context.rest.fetchMessages(channelId, {before, limit}));
-      for (let message of messages.toArray()) {
-        // `messagesFound` already has the cached messages in it, comparing against `limit` stopped early
-        // (50 cached and `{messagelastid:80}` gave nothing)
-        if (MAX_LIMIT <= messagesFound.length) {
-          break;
-        }
-        if (context instanceof Command.Context && message.id === context.messageId) {
-          continue;
-        }
-        if (message.interaction && message.hasFlagEphemeral && message.interaction.user.id !== context.userId) {
-          continue;
-        }
-        messagesFound.push(message);
-        before = message.id;
-      }
-    }
-
-    if (index === -1) {
-      if (messagesFound.length) {
-        const message = randomFromArray(messagesFound);
-        tag.text += message.id;
-      }
-    } else if (index in messagesFound) {
-      const message = messagesFound[index];
-      if (message) {
-        tag.text += message.id;
-      }
-    }
-  
-    return true;
+    return recentMessageId(context, tag, channelQuery, index);
   },
 
   [TagFunctions.MESSAGE_RANDOM_ID]: async (context: Command.Context | Interaction.InteractionContext, arg: string, tag: TagResult): Promise<boolean> => {
-    // get a random message id from the past 100 messages in a channel
     // {randmessageid:CHANNEL_ID?}
-
-    const channelQuery = arg.trim();
-
-    let channelId: string = '';
-    let channel: Structures.Channel | null = null;
-    if (channelQuery) {
-      increaseNetworkRequests(tag); // if its a snowflake, just check cache?
-      channel = await findChannel(channelQuery, context);
-      if (!channel || !channel.isText) {
-        return true;
-      }
-      channelId = channel.id;
-    } else {
-      channel = context.channel;
-      channelId = context.channelId!; // we dont get channel objects in dms
-    }
-
-    if (channel) {
-      const member = context.member;
-      if (member && !channel.can([Permissions.VIEW_CHANNEL, Permissions.READ_MESSAGE_HISTORY], member)) {
-        throw new TagError(tag.translate('tagscript.you_cannot_view_the_history_of_this'));
-      }
-      if (!channel.canReadHistory) {
-        throw new TagError(tag.translate('tagscript.bot_cannot_view_the_history_of_this'));
-      }
-    } else if (!context.inDm && !context.isBotPresent) {
-      throw new TagError(tag.translate('tagscript.bot_cannot_view_the_history_of_this'));
-    }
-
-    // maybe dont show the bot's messages?
-
-    const MAX_LIMIT = 100;
-
-    const messagesFound: Array<Structures.Message> = [];
-
-    let before: string | undefined;
-    if (channel) {
-      // maybe make this use not the channel object (for dms)?
-      for (let message of channel.messages.toArray().reverse()) {
-        if (MAX_LIMIT <= messagesFound.length) {
-          break;
-        }
-        if (context instanceof Command.Context && message.id === context.messageId) {
-          continue;
-        }
-        if (message.interaction && message.hasFlagEphemeral && message.interaction.user.id !== context.userId) {
-          continue;
-        }
-        messagesFound.push(message);
-        before = message.id;
-      }
-    }
-
-    if (messagesFound.length < MAX_LIMIT) {
-      increaseNetworkRequests(tag);
-
-      const limit = MAX_LIMIT - messagesFound.length;
-      const messages = await withDeadline(context, tag, () => context.rest.fetchMessages(channelId, {before, limit}));
-      for (let message of messages.toArray()) {
-        // `messagesFound` already has the cached messages in it, comparing against `limit` stopped early
-        // (50 cached and `{messagelastid:80}` gave nothing)
-        if (MAX_LIMIT <= messagesFound.length) {
-          break;
-        }
-        if (context instanceof Command.Context && message.id === context.messageId) {
-          continue;
-        }
-        if (message.interaction && message.hasFlagEphemeral && message.interaction.user.id !== context.userId) {
-          continue;
-        }
-        messagesFound.push(message);
-        before = message.id;
-      }
-    }
-
-    if (messagesFound.length) {
-      const message = randomFromArray(messagesFound);
-      tag.text += message.id;
-    }
-
-    return true;
+    return recentMessageId(context, tag, arg.trim(), -1);
   },
 
   [TagFunctions.MESSAGE_USER_ID]: async (context: Command.Context | Interaction.InteractionContext, arg: string, tag: TagResult): Promise<boolean> => {

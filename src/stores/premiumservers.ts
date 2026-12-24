@@ -4,7 +4,7 @@ import { EventSubscription } from 'detritus-utils';
 import { Store } from './store';
 import { getDiscordCommunityTarget } from './communitysettings';
 import UserStore from './users';
-import { loadSharedDiscordPremium } from './premiumusers';
+import { loadSharedDiscordPremium, registerPremiumServersSnapshot } from './premiumusers';
 
 import { RequestContext } from '../api';
 import { fetchDiscordPremiumSponsors } from '../api/raw';
@@ -22,6 +22,14 @@ const RETRY_LOAD_AFTER = 30 * 1000;
 // Discord guild (or group DM) -> NotSoBot user IDs that assigned it a slot.
 class PremiumServersStore extends Store<string, Collections.BaseSet<string>> {
   loader = new LoadOnce<string>(RETRY_LOAD_AFTER);
+
+  bindSnapshot(): void {
+    registerPremiumServersSnapshot((data) => {
+      this.loader.hydrate(data, (snapshot, updated) => {
+        this.applySnapshot(snapshot, updated);
+      });
+    });
+  }
 
   insert(discordServerId: string, userIds: Array<string>): void {
     if (userIds.length) {
@@ -90,6 +98,7 @@ class PremiumServersStore extends Store<string, Collections.BaseSet<string>> {
   }
 
   create(cluster: ClusterClient, apiEvents: ApiEventsSpewer) {
+    this.bindSnapshot();
     const subscriptions: Array<EventSubscription> = [];
     if (typeof((this as any).generation) === 'number') {
       (this as any).generation++;
@@ -115,6 +124,7 @@ class PremiumServersStore extends Store<string, Collections.BaseSet<string>> {
 }
 
 const store = new PremiumServersStore();
+store.bindSnapshot();
 export default store;
 
 

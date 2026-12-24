@@ -7,13 +7,16 @@ import { GuildWarningAutoTriggers } from '../constants';
 import { log } from '../log';
 import CommunitySettingsStore from '../stores/communitysettings';
 import { Formatter, I18n } from '../utils';
+import { retainProcessState } from '../utils/statemachine';
 
 import { Listener } from './listener';
 
 
 // a discord AutoMod rule's name, for the warning's reason (one hit sends an event for each of its actions)
 const RULE_NAME_EXPIRE = 10 * 60 * 1000;
-const ruleNames = new Collections.BaseCollection<string, Promise<string | null>>({expire: RULE_NAME_EXPIRE});
+const { ruleNames } = retainProcessState('notsobot.ts:listeners.automod', () => ({
+  ruleNames: new Collections.BaseCollection<string, Promise<string | null>>({expire: RULE_NAME_EXPIRE, unref: true}),
+}));
 
 function fetchRuleName(shard: ShardClient, guildId: string, ruleId: string): Promise<string | null> {
   let name = ruleNames.get(ruleId);

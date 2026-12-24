@@ -197,7 +197,6 @@ export class ApiEventsSpewer extends EventSpewer {
         return;
       }
       this.setPhase('handshaking');
-      this.flushPendingResponses();
       this.armSessionTimeout(socket);
     });
     socket.on('message', (data, isBinary) => {
@@ -298,6 +297,7 @@ export class ApiEventsSpewer extends EventSpewer {
     this.missedEvents = false;
     this.readySince = performance.now();
     this.lastReportedAt = 0;
+    this.flushPendingResponses();
   }
 
   // answers an `ApiEventsSpewerEvents.REQUEST`, `error` is a short code (`UNAVAILABLE`), the api then asks discord
@@ -425,6 +425,7 @@ export class ApiEventsSpewer extends EventSpewer {
         // what we missed is gone, start from the newest event and drop anything cached once READY says the new session
         // exists: resyncing here let a fetch finish before the api took the IDENTIFY, an event published in between
         // was never sent to us and that fetch's older copy stayed cached
+        this.heartbeatInterval.stop();
         this.lastId = null;
         this.missedEvents = true;
         this.setPhase('handshaking');

@@ -61,8 +61,8 @@ class DecoyBaitScheduler extends Listener {
       this.bait(cluster, current).catch((error) => {
         log.error(`Decoy bait failed for ${guildId}`, error);
       }).finally(() => {
-        // the next one, unless something changed it meanwhile (that already scheduled one)
-        if (!this.timers.has(guildId)) {
+        // the next one, unless stopped or something changed it meanwhile (that already scheduled one)
+        if (this.connected && !this.timers.has(guildId)) {
           this.schedule(cluster, guildId, DecoyStore.get(guildId) || null);
         }
       });
@@ -138,7 +138,13 @@ class DecoyBaitScheduler extends Listener {
       return;
     }
     this.swept.add(decoy.channel_id);
-    this.sweep(shard, decoy).catch((error) => log.error(`Decoy sweep failed for ${guildId}`, error));
+    this.sweep(shard, decoy).catch((error: any) => {
+      const status: number | undefined = error && error.response && error.response.statusCode;
+      if (!status || 500 <= status) {
+        this.swept.delete(decoy.channel_id);
+      }
+      log.error(`Decoy sweep failed for ${guildId}`, error);
+    });
   }
 
   // anything but the notice in the last messages goes, posted while I was offline

@@ -33,6 +33,7 @@ import {
   countryRegion,
 } from '../../countries';
 import { checkComponentAccess } from '../../componentchecks';
+import { retainProcessState } from '../../statemachine';
 import { canUseEditor } from '../../editoractivity';
 import { getCachedTranslator, getTranslator, TranslationKey, Translator } from '../../i18n';
 import {
@@ -157,7 +158,10 @@ const activeGames: Map<string, Game> = (globalThis as any).notsobotFlagGuesserGa
 // channels whose flag is still starting, taken before anything is awaited so two Play Again clicks at once can't both
 // start one. On the process for the same reason
 const startingChannels: Set<string> = (globalThis as any).notsobotFlagGuesserStarting = (globalThis as any).notsobotFlagGuesserStarting || new Set();
-const flagCache = new Map<string, Promise<Buffer>>();
+const { flagCache, matchers } = retainProcessState('notsobot.ts:game.flag.caches', () => ({
+  flagCache: new Map<string, Promise<Buffer>>(),
+  matchers: new Map<string, CountryMatcher>(),
+}));
 // each flag's message: its difficulty, and its flag's code while nobody's answered it, for its Open in Activity (a room
 // continuing the game, `takeFlagGuesserCarry`). per process is enough, a channel's interactions come to its shard's process.
 // kept on the process: a `.refresh` reloads this module, and a game from before it (its Play Again chain keeps running
@@ -205,8 +209,7 @@ export function takeFlagGuesserCarry(messageId: string | undefined, user: Struct
   }
   return {flagGame, settle};
 }
-// every country's names in a language, built once
-const matchers = new Map<string, CountryMatcher>();
+// every country's names in a language, built once (retained in `flagCache`/`matchers` above)
 
 
 export async function createMessage(
@@ -846,6 +849,7 @@ function holdForActivity(game: Game, user: Structures.User): ((moved: boolean) =
       game.timer.start(Math.max(game.deadline - Date.now(), 0), () => {
         endGame(game, RoundOutcomes.TIMED_OUT, null).catch(() => {});
       });
+      refreshGame(game);
     }
   };
 }

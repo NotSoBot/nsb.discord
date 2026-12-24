@@ -9,6 +9,7 @@ import { RestResponsesRaw } from '../../../api/types';
 import { StatusEmojis } from '../../../constants';
 import { log } from '../../../log';
 import { CommandRunCancelledError, displayReply, formatTime, isCommandRunCancelled } from '../../../utils';
+import { PhaseMachine, TransitionTable, retainProcessState } from '../../statemachine';
 import { addExtraResponse, detachReply } from '../../commandresponses';
 import VoiceNode, { ListenEndReason, VoiceListenError } from '../../../voicenode';
 import { getTranslator } from '../../i18n';
@@ -38,31 +39,52 @@ export interface CommandArgs {
   text?: string,
 }
 
+type SessionState =
+  | { phase: 'starting' }
+  | { phase: 'listening' }
+  | { phase: 'stopping'; silenced: boolean }
+  | { phase: 'ended'; reason: ListenEndReason };
+
+const SESSION_TRANSITIONS: TransitionTable<SessionState['phase']> = {
+  starting: ['listening', 'stopping', 'ended'],
+  listening: ['stopping', 'ended'],
+  stopping: ['stopping', 'ended'],
+  ended: [],
+};
+
 interface Session {
   busy: boolean,
-  ended: null | ListenEndReason,
   // the api keeps the voices it heard under this (a few people can share their mic), so each keeps its number
   id: string,
+  // starting → listening → stopping → ended, a session is in `sessions` from starting until ended
+  machine: PhaseMachine<SessionState>,
   // the last turn's NotSoAI response, the next one continues it
   parentId: null | string,
   // said while a turn was being answered, the newest one goes next (older ones are dropped)
   pending: null | Buffer,
-  // `ai listen stop` (or the command message deleted) cut it off: sentences of an answer still streaming aren't said.
-  // `stopping` alone lets them play out (`{ai.listen.stop}`)
-  silenced: boolean,
   speeches: number,
-  // `{ai.listen.stop}` (or `ai listen stop`) asked the node to stop, its answer plays out but nothing else is answered.
-  // `ended` once the node said it's over (`onEnd`): starting → listening → stopping → ended, a session is in `sessions`
-  // from starting until ended
-  stopping: boolean,
   // the command message's deletes, it ends the session (its replies go with it)
   subscriptions: Array<EventSubscription>,
   // who it's listening to
   userId: string,
 }
 
-// by guild, one at a time (the node listens to one thing per guild)
-const sessions = new Map<string, Session>();
+function isSessionEnded(session: Session): boolean {
+  return session.machine.phase === 'ended';
+}
+
+function isSessionStopping(session: Session): boolean {
+  return session.machine.phase === 'stopping';
+}
+
+function isSessionSilenced(session: Session): boolean {
+  return session.machine.state.phase === 'stopping' && session.machine.state.silenced;
+}
+
+// by guild, one at a time (the node listens to one thing per guild), kept across `.refresh`
+const { sessions } = retainProcessState('notsobot.ts:ai.listen', () => ({
+  sessions: new Map<string, Session>(),
+}));
 
 export async function createMessage(context: Command.Context, args: CommandArgs) {
   const text = (args.text || '').trim();
@@ -99,13 +121,15 @@ export async function createMessage(context: Command.Context, args: CommandArgs)
 
   const session: Session = {
     busy: false,
-    ended: null,
     id: `ai-listen:${guildId}:${context.messageId}`,
+    machine: new PhaseMachine<SessionState>({
+      name: `AIListenSession:${guildId}`,
+      initial: { phase: 'starting' },
+      transitions: SESSION_TRANSITIONS,
+    }),
     parentId: null,
     pending: null,
-    silenced: false,
     speeches: 0,
-    stopping: false,
     subscriptions: [],
     userId: context.userId,
   };
@@ -115,7 +139,7 @@ export async function createMessage(context: Command.Context, args: CommandArgs)
   try {
     await VoiceNode.listen(context.client, guildId, channel.id, context.userId, LISTEN_DURATION, {
       onEnd: (reason) => {
-        session.ended = reason;
+        session.machine.transition({ phase: 'ended', reason });
         session.pending = null;
         unsubscribe(session);
         if (sessions.get(guildId) === session) {
@@ -124,7 +148,9 @@ export async function createMessage(context: Command.Context, args: CommandArgs)
       },
       onUtterance: (audio) => onUtterance(context, guildId, session, audio),
     }, {utterances: true});
+    session.machine.transitionFrom('starting', { phase: 'listening' });
   } catch(error) {
+    session.machine.dispose();
     if (sessions.get(guildId) === session) {
       sessions.delete(guildId);
     }
@@ -141,12 +167,12 @@ export async function createMessage(context: Command.Context, args: CommandArgs)
     return displayReply(context, {description: `${StatusEmojis.WARNING} ${description}`});
   }
   // stopped while it was starting (`ai listen stop` said so already, the node's end can still be on its way)
-  if (session.ended === 'stopped' || (session.ended === null && session.stopping)) {
+  if ((session.machine.state.phase === 'ended' && session.machine.state.reason === 'stopped') || isSessionStopping(session)) {
     return displayReply(context, {description: 'NotSoAI stopped listening'});
   }
   // it ended before it started (the node couldn't, we left)
-  if (session.ended !== null) {
-    return displayReply(context, {description: `${StatusEmojis.WARNING} NotSoAI couldn't start listening (${session.ended}), try again`});
+  if (session.machine.state.phase === 'ended') {
+    return displayReply(context, {description: `${StatusEmojis.WARNING} NotSoAI couldn't start listening (${session.machine.state.reason}), try again`});
   }
   const onDeleted = (channelId: string, messageIds: Array<string>) => {
     if (channelId === context.channelId && messageIds.includes(context.messageId)) {
@@ -176,12 +202,11 @@ export async function createMessage(context: Command.Context, args: CommandArgs)
 // `ai listen stop`, or the command message that started it got deleted. the node ends it (`onEnd`)
 function stopSession(guildId: string, session: Session): void {
   unsubscribe(session);
-  if (session.ended !== null || sessions.get(guildId) !== session) {
+  if (isSessionEnded(session) || sessions.get(guildId) !== session) {
     return;
   }
   // nothing else is answered, and one still starting says it stopped instead of listening
-  session.stopping = true;
-  session.silenced = true;
+  session.machine.transition({ phase: 'stopping', silenced: true });
   session.pending = null;
   VoiceNode.stopListening(guildId);
   VoiceNode.stopSpeaking(guildId).catch((error) => log.warn(`ai listen stop speaking ${guildId}`, error));
@@ -194,13 +219,13 @@ export function stopListeningFor(
   member: null | Structures.Member | undefined,
 ): 'not_allowed' | 'not_listening' | 'stopped' {
   const session = sessions.get(guildId);
-  if (!session || session.ended !== null || session.stopping) {
+  if (!session || isSessionEnded(session) || isSessionStopping(session)) {
     return 'not_listening';
   }
   if (!member || (member.id !== session.userId && !canControlMusic(member))) {
     return 'not_allowed';
   }
-  session.stopping = true;
+  session.machine.transition({ phase: 'stopping', silenced: false });
   session.pending = null;
   unsubscribe(session);
   VoiceNode.stopListening(guildId);
@@ -215,7 +240,7 @@ function unsubscribe(session: Session): void {
 }
 
 function onUtterance(context: Command.Context, guildId: string, session: Session, audio: Buffer) {
-  if (session.ended !== null || session.stopping) {
+  if (isSessionEnded(session) || isSessionStopping(session)) {
     return;
   }
   // the command message was edited (only a delete stopped it): this run's replies are cancelled, each heard turn was
@@ -252,7 +277,7 @@ async function runTurn(context: Command.Context, guildId: string, session: Sessi
       vad: true,
     });
     const { heard, prompt } = getHeard(transcription);
-    if (!prompt || session.ended !== null || session.stopping) {
+    if (!prompt || isSessionEnded(session) || isSessionStopping(session)) {
       return;
     }
     // "uh", "hmm", a cough whisper made a word of: every turn is a charged NotSoAI message, and it shouldn't stop what
@@ -270,7 +295,7 @@ async function runTurn(context: Command.Context, guildId: string, session: Sessi
     const turn: TagGenerate.AIVoiceTurn = {
       heard: heard.slice(0, HEARD_MAX_LENGTH),
       onSpeech: (speech) => {
-        if (speech && session.ended === null && !session.silenced) {
+        if (speech && !isSessionEnded(session) && !isSessionSilenced(session)) {
           const id = `${SPEECH_ID_PREFIX}${Date.now().toString(36)}-${++session.speeches}`;
           VoiceNode.speak(guildId, id, speech, {turn: true}).catch((error) => log.warn(`ai listen speak ${guildId}`, error));
         }
@@ -305,7 +330,7 @@ async function runTurn(context: Command.Context, guildId: string, session: Sessi
     session.busy = false;
     const next = session.pending;
     session.pending = null;
-    if (next && session.ended === null && !session.stopping) {
+    if (next && !isSessionEnded(session) && !isSessionStopping(session)) {
       runTurn(context, guildId, session, next).catch((error) => log.warn(`ai listen ${guildId}`, error));
     }
   }

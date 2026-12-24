@@ -195,6 +195,14 @@ export async function refreshCommands(
     }
   }
 
+  // Re-install interaction response guards so updates to interactiondeadline/componentedit take effect on `.refresh`
+  try {
+    const interactionDeadline: typeof import('../../interactiondeadline') = require('../../interactiondeadline');
+    interactionDeadline.guardInteractionResponses();
+  } catch(error) {
+    errors.push(`interaction guards: ${(error as any).message}`);
+  }
+
   // the command clients stay (detritus' handlers and the commands point at these objects), so their reloaded classes'
   // methods go onto them instead (like the stores' above). as own properties, which also beats the ones detritus copied
   // onto them in its constructor (`onCommandCheck`, `onCommandCancel`). then `setSubscriptions` re-binds the handlers

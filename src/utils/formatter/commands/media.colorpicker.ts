@@ -6,7 +6,19 @@ import { waitForJobRuns } from '../../../commandresults';
 import { colorModal } from '../../colorpicker';
 import { getCachedTranslator } from '../../i18n';
 import { CommandRunCancelledError, getMediaReplyActionsTimeout, MediaReplyActions, renderEphemeralDisplay } from '../../../utils';
+import { PhaseMachine, TransitionTable } from '../../statemachine';
 import { parseColor } from './tools.color';
+
+type ColorPickerState =
+  | { phase: 'idle' }
+  | { phase: 'rendering'; stripOnSettle: boolean }
+  | { phase: 'closed' };
+
+const COLOR_PICKER_TRANSITIONS: TransitionTable<ColorPickerState['phase']> = {
+  idle: ['rendering', 'closed'],
+  rendering: ['idle', 'closed'],
+  closed: [],
+};
 
 // Reuse the original input and arguments, never the reduced or transparent result.
 // A replacement job owns its own picker. Retire the old modal if the row expires.
@@ -21,24 +33,45 @@ export function mediaColorPicker(
     color,
     label: colors.length === 1 ? title : translator.translate('info.role.color') + ' ' + (i + 1),
   }));
-  let active = true;
+  const machine = new PhaseMachine<ColorPickerState>({
+    name: 'MediaColorPicker',
+    initial: { phase: 'idle' },
+    transitions: COLOR_PICKER_TRANSITIONS,
+  });
+  let pendingStrip: (() => Promise<void>) | null = null;
   const row = new ComponentActionRow();
   row.createButton({
     emoji: '🎨', label: title, style: MessageComponentButtonStyles.SECONDARY,
     run: async ctx => {
-      if (!active || ctx.userId !== context.userId) return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
+      if (!machine.is('idle') || ctx.userId !== context.userId) return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
       return ctx.respond(colorModal(title, inputs, async (submit, values) => {
-        if (!active || submit.userId !== context.userId) return submit.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
-        active = false;
+        if (!machine.is('idle') || submit.userId !== context.userId) return submit.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
+        if (!machine.transitionFrom('idle', { phase: 'rendering', stripOnSettle: false })) {
+          return submit.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
+        }
         await submit.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
         try {
           context.metadata = context.metadata || {};
           context.metadata.started = Date.now();
           await render(values.map(value => intToHex(value, true)));
           await waitForJobRuns(context);
+          machine.transitionFrom('rendering', { phase: 'closed' });
         } catch (error) {
-          if (error instanceof CommandRunCancelledError) return;
-          active = true;
+          if (error instanceof CommandRunCancelledError) {
+            machine.transitionFrom('rendering', { phase: 'closed' });
+            return;
+          }
+          const stripOnSettle = machine.state.phase === 'rendering' && machine.state.stripOnSettle;
+          if (stripOnSettle) {
+            machine.transitionFrom('rendering', { phase: 'closed' });
+            if (pendingStrip) {
+              const strip = pendingStrip;
+              pendingStrip = null;
+              await strip().catch(() => undefined);
+            }
+          } else {
+            machine.transitionFrom('rendering', { phase: 'idle' });
+          }
           return submit.createMessage(renderEphemeralDisplay(submit, translator, {description: translator.translate('media.job_failed', {error: translator.translate('common.unknown')})}));
         }
       }));
@@ -48,8 +81,13 @@ export function mediaColorPicker(
     rows: [row],
     timeout: getMediaReplyActionsTimeout(context, 5 * 60 * 1000),
     onTimeout: async strip => {
-      if (!active) return;
-      active = false;
+      if (machine.phase === 'closed') return;
+      if (machine.state.phase === 'rendering') {
+        machine.state.stripOnSettle = true;
+        pendingStrip = strip;
+        return;
+      }
+      if (!machine.transitionFrom('idle', { phase: 'closed' })) return;
       await strip();
     },
   };

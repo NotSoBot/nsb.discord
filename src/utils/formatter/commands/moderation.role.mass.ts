@@ -11,8 +11,11 @@ import { MAX_MEMBERS, MAX_TIME_TO_RESPOND, progressTimeout } from './moderation.
 
 export type Action = 'add' | 'remove';
 
+const RUN_LEASE_STALE = 5 * 60 * 1000;
+
 interface Run {
   action: Action,
+  renewedAt: number,
   userId: string,
   stopped: boolean,
 }
@@ -26,6 +29,15 @@ interface GuildRuns {
 
 const state = globalThis as typeof globalThis & {notsobotRoleRuns?: GuildRuns};
 const runs = state.notsobotRoleRuns ??= {active: new Map<string, Run>(), generations: new WeakMap<Structures.Guild, symbol>()};
+
+function getActiveRun(guildId: string): Run | undefined {
+  const run = runs.active.get(guildId);
+  if (run && Date.now() - run.renewedAt >= RUN_LEASE_STALE) {
+    runs.active.delete(guildId);
+    return undefined;
+  }
+  return run;
+}
 
 function resolveRole(guild: Structures.Guild, value: string) {
   const id = /^<@&(\d+)>$/.exec(value)?.[1] || value;
@@ -58,9 +70,10 @@ export async function createMessage(context: Command.Context, action: Action, te
   const guild = context.guild!;
   const {userId} = context;
   const number = (count: number) => count.toLocaleString(language);
-  const active = runs.active.get(guild.id);
+  const active = getActiveRun(guild.id);
   if (text.toLowerCase() === 'cancel') {
-    if (!active || active.action !== action || active.userId !== userId) {
+    const isAdmin = Boolean(context.member?.isOwner || context.member?.canAdministrator);
+    if (!active || (!isAdmin && (active.action !== action || active.userId !== userId))) {
       return displayReply(context, {description: translate('rolemass.idle')});
     }
     active.stopped = true;
@@ -126,7 +139,7 @@ export async function createMessage(context: Command.Context, action: Action, te
       }
       return confirmer.run(ctx, async () => {
         const edit = async (description: string, components?: Components) => message.edit(await renderDisplay(context, {title, description, components}));
-        if (runs.active.has(guild.id)) {
+        if (getActiveRun(guild.id)) {
           return edit(translate('rolemass.busy'));
         }
         if (generation !== runs.generations.get(guild) || Date.now() >= deadline ||
@@ -134,7 +147,7 @@ export async function createMessage(context: Command.Context, action: Action, te
           return edit(translate('rolemass.expired'));
         }
 
-        const run: Run = {action, userId, stopped: false};
+        const run: Run = {action, renewedAt: Date.now(), userId, stopped: false};
         // Other confirmations from before this run are stale, even once it ends.
         runs.generations.set(guild, Symbol());
         runs.active.set(guild.id, run);
@@ -159,8 +172,9 @@ export async function createMessage(context: Command.Context, action: Action, te
           let nextUpdate = 0;
           let result: I18n.TranslationKey = 'rolemass.finished';
           for (const id of members) {
+            run.renewedAt = Date.now();
             if (!run.stopped && Date.now() >= nextUpdate) {
-              await edit([scope, progress()].join('\n'), controls);
+              await edit([scope, progress()].join('\n'), controls).catch(() => null);
               nextUpdate = Date.now() + 5000;
             }
             if (run.stopped || message.deleted || isCommandRunCancelled(context)) {
@@ -196,7 +210,9 @@ export async function createMessage(context: Command.Context, action: Action, te
           }
           return await edit([scope, translate(result), progress()].join('\n'));
         } finally {
-          runs.active.delete(guild.id);
+          if (runs.active.get(guild.id) === run) {
+            runs.active.delete(guild.id);
+          }
         }
       });
     },
@@ -208,13 +224,14 @@ export async function createMessage(context: Command.Context, action: Action, te
       confirmer.cancel(ctx, () => displayReply(context, {description: translate('rolemass.cancelled')}, {replyTo: ctx})) :
       acknowledge(ctx),
   });
-  const message = await context.reply(await renderDisplay(context, {
-    title, color: EmbedColors.DEFAULT, description: preview, components: prompt,
-  }));
+  let message: Structures.Message;
   prompt.onTimeout = () => confirmer.expire(async () => {
-    if (message.canEdit) {
+    if (message && message.canEdit) {
       await message.edit(await renderDisplay(context, {description: translate('rolemass.expired')}));
     }
   });
+  message = await context.reply(await renderDisplay(context, {
+    title, color: EmbedColors.DEFAULT, description: preview, components: prompt,
+  }));
   return message;
 }

@@ -29,6 +29,7 @@ import { GuildLoggingCustomEvents } from '../loggers';
 import { formatCounts, formatWarningAction, getWarningActionPermissions } from './moderation.warn';
 import { DM_OFF_VALUES, DM_ON_VALUES } from './settings.server.set.dms';
 import { UserError } from '../../errors';
+import { retainProcessState } from '../../statemachine';
 
 
 export const COMMAND_ID = 'server.autowarn.list';
@@ -48,9 +49,12 @@ export const AUTO_WARN_MESSAGE_MEMORY = 15 * 60 * 1000;
 // a blocked command rule's `delete_message`: how long their message and my replies to it stay up, like `undo`'s
 export const AUTO_WARN_DELETE_DELAY = 10 * 1000;
 
-// `guild id.user id.trigger` -> when they were last auto-warned for it
-const cooldowns = new Collections.BaseCollection<string, number>({expire: AUTO_WARN_COOLDOWN});
-const warnedMessages = new Collections.BaseCollection<string, boolean>({expire: AUTO_WARN_MESSAGE_MEMORY});
+// `guild id.user id.trigger` -> when they were last auto-warned for it, kept across `.refresh`
+const { cooldowns, pendingDeletes, warnedMessages } = retainProcessState('notsobot.ts:moderation.autowarn', () => ({
+  cooldowns: new Collections.BaseCollection<string, number>({expire: AUTO_WARN_COOLDOWN}),
+  pendingDeletes: new Map<string, Array<Structures.Message>>(),
+  warnedMessages: new Collections.BaseCollection<string, boolean>({expire: AUTO_WARN_MESSAGE_MEMORY}),
+}));
 
 
 // the rule for `trigger` where this happened: the channel's own, then its parent's (a thread's channel or a channel's
@@ -169,8 +173,7 @@ export function deletesBlockedCommand(rule: RestResponsesRaw.GuildWarningAuto): 
   return rule.trigger === GuildWarningAutoTriggers.BLOCKED_COMMAND && rule.delete_message !== false;
 }
 
-// trigger message id -> it and my replies to it, waiting out `AUTO_WARN_DELETE_DELAY`
-const pendingDeletes = new Map<string, Array<Structures.Message>>();
+// trigger message id -> it and my replies to it, waiting out `AUTO_WARN_DELETE_DELAY` (retained across `.refresh`)
 
 // starts a blocked command's delay, my replies to it join with `deleteWithTrigger` and all go together
 export function deleteTriggerLater(trigger: Structures.Message): void {

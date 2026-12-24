@@ -156,27 +156,16 @@ async function findLastMediaUrls(
   }
 
   const before = (context instanceof Command.Context) ? context.messageId : undefined;
-  {
-    const beforeId = (before) ? BigInt(before) : null;
-    const messages = getRecentCachedChannelMessages(context).filter((message) => {
-      if (message.interaction && message.hasFlagEphemeral) {
-        return message.interaction.user.id === context.userId;
-      }
-      if (beforeId) {
-        return BigInt(message.id) <= beforeId;
-      }
-      return true;
-    }).slice(0, MEDIA_HISTORY_LIMIT);
-    for (let message of messages) {
-      if (!checkedMessageIds.has(message.id) && addMessage(message)) {
-        return done();
-      }
-    }
-  }
-
   const shouldFetchMessages = (
     (context.inDm) ? context.isBotPresent : (context.channel && context.channel.canReadHistory)
   );
+  const cached = getRecentCachedChannelMessages(context, {before, cacheOnly: !shouldFetchMessages});
+  for (const message of cached.slice(0, MEDIA_HISTORY_LIMIT)) {
+    if (!checkedMessageIds.has(message.id) && addMessage(message)) {
+      return done();
+    }
+  }
+
   if (shouldFetchMessages) {
     // overlaps with the cached messages, those are skipped by id
     const messages = await context.rest.fetchMessages(context.channelId!, {before, limit: MEDIA_HISTORY_LIMIT});
@@ -322,26 +311,15 @@ export async function lastUrl(context: Command.Context | Interaction.Interaction
   }
 
   const before = (context instanceof Command.Context) ? context.messageId : undefined;
-  {
-    const beforeId = (before) ? BigInt(before) : null;
-    const messages = getRecentCachedChannelMessages(context).filter((message) => {
-      if (message.interaction && message.hasFlagEphemeral) {
-        return message.interaction.user.id === context.userId;
-      }
-      if (beforeId) {
-        return BigInt(message.id) <= beforeId;
-      }
-      return true;
-    });
-    const url = await findRealUrlInHistory(context, messages);
-    if (url) {
-      return url;
-    }
-  }
-
   const shouldFetchMessages = (
     (context.inDm) ? context.isBotPresent : (context.channel && context.channel.canReadHistory)
   );
+  const cached = getRecentCachedChannelMessages(context, {before, cacheOnly: !shouldFetchMessages});
+  const cachedUrl = await findRealUrlInHistory(context, cached);
+  if (cachedUrl) {
+    return cachedUrl;
+  }
+
   if (shouldFetchMessages) {
     const messages = await context.rest.fetchMessages(context.channelId!, {before, limit: 50});
     const url = await findRealUrlInHistory(context, messages.values());

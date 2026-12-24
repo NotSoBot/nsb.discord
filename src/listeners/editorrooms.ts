@@ -28,15 +28,18 @@ const MAX_ATTEMPTS = 2;
 const RETRY_DELAY = 5000;
 // past this many waiting the api is down or far behind, the newest are dropped (and said so) instead of piling up
 const MAX_QUEUED = 2000;
+const RETRY_RESERVE = 64;
 
 
 // someone banned from a server loses the media editor rooms they made in its Activity, for everyone in them
 class EditorRoomsListener extends Listener {
   queued: Array<BanCleanup> = [];
+  retryTimers = new Set<ReturnType<typeof setTimeout>>();
   sending = 0;
 
   enqueue(cleanup: BanCleanup): void {
-    if (MAX_QUEUED <= this.queued.length) {
+    const limit = cleanup.attempt > 1 ? MAX_QUEUED + RETRY_RESERVE : MAX_QUEUED;
+    if (limit <= this.queued.length) {
       log.warn(`editor rooms of banned user ${cleanup.userId} in ${cleanup.guildId} not deleted, ${this.queued.length} bans are waiting`);
       return;
     }
@@ -65,7 +68,14 @@ class EditorRoomsListener extends Listener {
       const status: number | undefined = error && error.response && error.response.statusCode;
       if ((!status || 500 <= status) && cleanup.attempt < MAX_ATTEMPTS) {
         // not awaited: the wait mustn't hold one of the slots the bans behind it are waiting for
-        Timers.sleep(RETRY_DELAY).then(() => this.enqueue({...cleanup, attempt: cleanup.attempt + 1}));
+        const timer = setTimeout(() => {
+          this.retryTimers.delete(timer);
+          if (this.connected) {
+            this.enqueue({...cleanup, attempt: cleanup.attempt + 1});
+          }
+        }, RETRY_DELAY);
+        timer.unref();
+        this.retryTimers.add(timer);
         return;
       }
       log.warn(`editor rooms of banned user ${userId} in ${guildId} not deleted`, error);
@@ -105,6 +115,14 @@ class EditorRoomsListener extends Listener {
     }
 
     return subscriptions;
+  }
+
+  stop(cluster: ClusterClient | ShardClient) {
+    super.stop(cluster);
+    for (const timer of this.retryTimers) {
+      clearTimeout(timer);
+    }
+    this.retryTimers.clear();
   }
 }
 

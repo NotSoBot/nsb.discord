@@ -413,7 +413,7 @@ export async function createMessage(
         style: MessageComponentButtonStyles.DANGER,
         run: async (ctx: ComponentContext) => {
           // the "starting" reply answers the press right away
-          if (!timeout.hasStarted || ctx.userId !== context.userId || !confirmer.transition('pending', 'running')) {
+          if (ctx.userId !== context.userId || !confirmer.transition('pending', 'running')) {
             return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
           }
           timeout.stop();
@@ -442,7 +442,7 @@ export async function createMessage(
         label: translate('common.cancel'),
         style: MessageComponentButtonStyles.SECONDARY,
         run: async (ctx: ComponentContext) => {
-          if (!timeout.hasStarted || ctx.userId !== context.userId || !confirmer.transition('pending', 'done')) {
+          if (ctx.userId !== context.userId || !confirmer.transition('pending', 'done')) {
             return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
           }
           timeout.stop();

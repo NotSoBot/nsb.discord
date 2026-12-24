@@ -7,7 +7,7 @@ import { getApiError, getApiErrorTranslationKey } from '../../../api/errors';
 import type { RestOptions } from '../../../api/types';
 import { waitForJobRuns } from '../../../commandresults';
 import { MediaEyeTypes, StatusEmojis } from '../../../constants';
-import { CommandRunCancelledError, DefaultParameters, displayReply, jobReply } from '../../../utils';
+import { CommandRunCancelledError, DefaultParameters, displayReply, jobReply, renderEphemeralDisplay } from '../../../utils';
 import { TranslationKey, Translator, getTranslator } from '../../i18n';
 import * as Mediascript from '../mediascript';
 
@@ -105,6 +105,7 @@ export async function createPickerMessage(context: Command.Context, args: Comman
   // goes up with each pick, a result's picker only times out (and goes) while nothing newer was picked
   let picks = 0;
   let rendering = false;
+  let hasRenderedResult = Boolean(args.type);
 
   const render = async (type: MediaEyeTypes) => {
     const shownAt = picks;
@@ -133,11 +134,12 @@ export async function createPickerMessage(context: Command.Context, args: Comman
       await render(type);
       // `jobReply` returns once the thinking reply is up, a pick before the job ended would start a second one
       await waitForJobRuns(context);
+      hasRenderedResult = true;
     } catch(error) {
       if (error instanceof CommandRunCancelledError) {
         return;
       }
-      // the job couldn't start (like the api rejecting the media), shown in place of the picker
+      // the job couldn't start (like the api rejecting the media)
       const apiError = await getApiError(error);
       let description: string;
       if (apiError) {
@@ -146,7 +148,13 @@ export async function createPickerMessage(context: Command.Context, args: Comman
       } else {
         description = String(error.message || error);
       }
-      await displayReply(context, {description: `${StatusEmojis.WARNING} ${description}`}).catch(() => {});
+      const warning = `${StatusEmojis.WARNING} ${description}`;
+      if (hasRenderedResult) {
+        // preserve the previously rendered image and select menus on a failed re-pick
+        await ctx.createMessage(renderEphemeralDisplay(ctx, translator, {description: warning})).catch(() => {});
+      } else {
+        await displayReply(context, {description: warning}).catch(() => {});
+      }
     } finally {
       rendering = false;
     }

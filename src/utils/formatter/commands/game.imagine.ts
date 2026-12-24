@@ -711,11 +711,8 @@ async function submitPrompt(
     const key = (player.submission) ? 'game.imagine.already_submitted' : 'game.imagine.round_over';
     return modalContext.respond(type, await renderPlayerMessage(ctx, {description: translate(key)}, !inPlace));
   }
-  if (inPlace) {
-    if (player.tryAgainCount >= MAX_TRY_AGAIN) {
-      return modalContext.respond(type, await renderPlayerMessage(ctx, {description: translate('game.imagine.round_over')}, !inPlace));
-    }
-    player.tryAgainCount++;
+  if (inPlace && player.tryAgainCount >= MAX_TRY_AGAIN) {
+    return modalContext.respond(type, await renderPlayerMessage(ctx, {description: translate('game.imagine.round_over')}, !inPlace));
   }
 
   const draftId = ++player.draftId;
@@ -745,6 +742,9 @@ async function submitPrompt(
   // they sent another prompt while this one generated, that one's preview takes over
   if (player.draftId !== draftId) {
     return;
+  }
+  if (inPlace) {
+    player.tryAgainCount++;
   }
   if (game.phase !== GamePhases.ROUND || player.submission) {
     return modalContext.editResponse(await renderPlayerMessage(ctx, {description: translate('game.imagine.round_over')}, false));

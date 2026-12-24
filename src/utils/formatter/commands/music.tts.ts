@@ -139,7 +139,7 @@ export async function createMessage(
         }
         stop.state = 'stopping';
         try {
-          await VoiceNode.stopSpeech(guildId, SPEECH_ID_PREFIX);
+          await VoiceNode.stopSpeech(guildId, id);
         } catch(error) {
           // the node couldn't be asked: still being said, unless it ended meanwhile
           stop.state = (stop.ended) ? 'gone' : 'up';

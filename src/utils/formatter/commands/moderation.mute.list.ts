@@ -55,7 +55,10 @@ async function scanMembers(context: Command.Context): Promise<Array<Mute>> {
 }
 
 // Share concurrent scans without caching results across a mute or unmute.
-const scans = new Map<string, Promise<Array<Mute>>>();
+const { retainProcessState }: typeof import('../../statemachine') = require('../../statemachine');
+const { scans } = retainProcessState('notsobot.ts:moderation.mute.list', () => ({
+  scans: new Map<string, Promise<Array<Mute>>>(),
+}));
 
 export function fetchMutes(context: Command.Context): Promise<Array<Mute>> {
   const guildId = context.guildId!;

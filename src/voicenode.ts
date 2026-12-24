@@ -3394,8 +3394,27 @@ export class VoiceNodeClient extends EventSpewer {
     // voice a rejoin (or a rejoin after a restart) is still waiting for, whose own op goes to the new node
     const voice = this.voiceOf(guild);
     const paused = guild.paused;
+    const isTabletop = Boolean(guild.tabletopMode);
+    const pendingTabletop = isTabletop ? guild.pendingTabletop : undefined;
+    const updateBody: Record<string, unknown> = {
+      ...(voice) ? {voice} : {},
+      effects: guild.effects || [],
+      listeners: !guild.dryAlone,
+      paused,
+      position,
+      queue: !isTabletop,
+      queueCurrent: !isTabletop,
+      tempo: guild.tempo ?? 100,
+      volume: guild.volume ?? 100,
+    };
+    if (isTabletop) {
+      updateBody.mode = 'tabletop';
+      if (pendingTabletop) {
+        updateBody.tabletop = pendingTabletop;
+      }
+    }
     try {
-      await to.updatePlayer(guildId, {...(voice) ? {voice} : {}, effects: guild.effects || [], listeners: !guild.dryAlone, paused, position, queue: true, queueCurrent: true, tempo: guild.tempo ?? 100, volume: guild.volume ?? 100});
+      await to.updatePlayer(guildId, updateBody);
     } catch(error) {
       // nothing's playing it anymore, leave like a node that fails on join (the queue stays)
       log.warn(`voice node ${to.info.name} taking over ${guildId}`, error);
@@ -3403,6 +3422,9 @@ export class VoiceNodeClient extends EventSpewer {
         this.leave(guildId);
       }
       return;
+    }
+    if (pendingTabletop && guild.pendingTabletop === pendingTabletop) {
+      guild.pendingTabletop = undefined;
     }
     if (this.guilds.get(guildId) !== guild) {
       // left while it was asked, the leave's destroy could have come first. Unless a new play is on it already

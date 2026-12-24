@@ -206,6 +206,8 @@ export class Paginator {
   stopped: boolean = false;
   // the page edit being sent (`renderPage`), a stop waits for it before clearing the buttons
   rendering: Promise<void> | null = null;
+  // serializes external `renderPage` calls against `setPage` and against each other
+  private renderQueue: Promise<void> = Promise.resolve();
   targets: Array<string> = [];
 
   onError?: OnErrorCallback;
@@ -595,26 +597,52 @@ export class Paginator {
       return;
     }
     const previous = this.page;
+    const previousV2 = this.isComponentsV2;
     this.page = pageNumber;
     // before any await, a second press arriving while this one is answered used to see it not loading and turn the
     // page again from the page this one already moved to (skipping one), or move it while its press failed
     this.loading = true;
-    try {
-      if (context) {
-        await context.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
+    const run = async () => {
+      try {
+        if (context) {
+          await context.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
+        }
+        await this.renderPageNow(context);
+      } catch(error) {
+        // the page couldn't be made or sent, the message still shows the last one (and its buttons)
+        this.page = previous;
+        this.isComponentsV2 = previousV2;
+        throw error;
+      } finally {
+        this.loading = false;
       }
-      await this.renderPage(context);
-    } catch(error) {
-      // the page couldn't be made or sent, the message still shows the last one (and its buttons)
-      this.page = previous;
-      throw error;
-    } finally {
-      this.loading = false;
-    }
+    };
+    const next = this.renderQueue.then(run, run);
+    this.renderQueue = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   // sends the current page again, for a page turn or when what the page shows changed (a responded to `context`)
   async renderPage(context?: PageContext): Promise<void> {
+    const run = async () => {
+      const ownsLoading = !this.loading;
+      if (ownsLoading) {
+        this.loading = true;
+      }
+      try {
+        await this.renderPageNow(context);
+      } finally {
+        if (ownsLoading) {
+          this.loading = false;
+        }
+      }
+    };
+    const next = this.renderQueue.then(run, run);
+    this.renderQueue = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  private async renderPageNow(context?: PageContext): Promise<void> {
     if (!this.stopped && !this.ownsMessage) {
       // its trigger was edited or deleted, the message is the newer run's: a page now would go over its reply
       await this.stop(false);

@@ -120,8 +120,8 @@ class CommandResponsesStore extends Store<string, string> {
     return this.deletedResponses.has(messageId);
   }
 
-  startTracking(shard: ShardClient): void {
-    if (!this.trackingSince.has(shard.shardId)) {
+  startTracking(shard: ShardClient, reset: boolean = false): void {
+    if (reset || !this.trackingSince.has(shard.shardId)) {
       this.trackingSince.set(shard.shardId, Date.now());
     }
   }
@@ -136,8 +136,9 @@ class CommandResponsesStore extends Store<string, string> {
     }
     {
       // fires once READY is processed, any message after it goes through us
+      // reset on a fresh READY so messages sent while disconnected still fall back to the API
       const subscription = cluster.subscribe(ClientEvents.GATEWAY_READY, ({shard}) => {
-        this.startTracking(shard);
+        this.startTracking(shard, true);
       });
       subscriptions.push(subscription);
     }

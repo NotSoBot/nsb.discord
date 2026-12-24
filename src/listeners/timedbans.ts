@@ -131,6 +131,9 @@ class TimedBanScheduler extends Listener {
     this.runQueue(shard, timedBan.guild_id);
   }
 
+  private catchingUp = false;
+  private scanning = false;
+
   async runQueue(shard: ShardClient, guildId: string): Promise<void> {
     const queue = this.queues.get(guildId);
     if (!queue || queue.running) {
@@ -382,11 +385,31 @@ class TimedBanScheduler extends Listener {
     }));
 
     this.catchUp(cluster).catch((error) => log.error('Failed to scan for timed bans on startup', error));
-    this.interval.start(this.intervalTime, () => {
-      this.scanForTimedBans(cluster).catch((error) => log.error('Failed to scan for timed bans', error));
+    this.interval.start(this.intervalTime, async () => {
+      if (this.scanning) {
+        return;
+      }
+      this.scanning = true;
+      try {
+        await this.scanForTimedBans(cluster);
+      } catch(error) {
+        log.error('Failed to scan for timed bans', error);
+      } finally {
+        this.scanning = false;
+      }
     });
-    this.catchUpInterval.start(this.catchUpIntervalTime, () => {
-      this.catchUp(cluster).catch((error) => log.error('Failed to catch up on timed bans', error));
+    this.catchUpInterval.start(this.catchUpIntervalTime, async () => {
+      if (this.catchingUp) {
+        return;
+      }
+      this.catchingUp = true;
+      try {
+        await this.catchUp(cluster);
+      } catch(error) {
+        log.error('Failed to catch up on timed bans', error);
+      } finally {
+        this.catchingUp = false;
+      }
     });
 
     return subscriptions;

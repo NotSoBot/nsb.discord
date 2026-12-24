@@ -2718,35 +2718,22 @@ export function mediaUrls(
     if (urls.length < minAmount && urls.length < maxAmount) {
       // minAmount amount, fetch messages then go through each one and do `findMediaUrlInMessage` until minAmount are filled up
       const before = (context instanceof Command.Context) ? context.messageId : undefined;
-      {
-        const beforeId = (before) ? BigInt(before) : null;
-        const messages = getRecentCachedChannelMessages(context).filter((message) => {
-          if (message.interaction && message.hasFlagEphemeral && message.interaction.user.id !== context.userId) {
-            return false;
-          }
-          if (beforeId) {
-            return BigInt(message.id) < beforeId;
-          }
-          return true;
-        }).slice(0, MEDIA_HISTORY_LIMIT);
-        for (let message of messages) {
-          if ((minAmount && minAmount <= urls.length) || maxAmount <= urls.length) {
-            break;
-          }
-          if (checkedMessageIds.has(message.id)) {
-            continue;
-          }
-          checkedMessageIds.add(message.id);
-          for (let url of findMediaUrlsInMessage(message, mediaSearchOptions)) {
-            urls.push(url);
-          }
+      const canFetch = (context.inDm && context.isBotPresent) || (context.channel && context.channel.canReadHistory);
+      const cached = getRecentCachedChannelMessages(context, {before, cacheOnly: !canFetch});
+      for (const message of cached.slice(0, MEDIA_HISTORY_LIMIT)) {
+        if (minAmount <= urls.length || maxAmount <= urls.length) {
+          break;
+        }
+        if (checkedMessageIds.has(message.id)) {
+          continue;
+        }
+        checkedMessageIds.add(message.id);
+        for (let url of findMediaUrlsInMessage(message, mediaSearchOptions)) {
+          urls.push(url);
         }
       }
 
-      if (
-        (urls.length < minAmount && urls.length < maxAmount) &&
-        ((context.inDm && context.isBotPresent) || (context.channel && context.channel.canReadHistory))
-      ) {
+      if (urls.length < minAmount && urls.length < maxAmount && canFetch) {
         const messages = await context.rest.fetchMessages(context.channelId!, {before, limit: MEDIA_HISTORY_LIMIT});
         for (let [messageId, message] of messages) {
           if ((minAmount && minAmount <= urls.length) || maxAmount <= urls.length) {

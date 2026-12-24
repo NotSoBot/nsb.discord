@@ -36,6 +36,7 @@ import {
 } from '../../../utils';
 
 import { Translator, getTranslator, randomAIThinkingText } from '../../i18n';
+import { retainProcessState } from '../../statemachine';
 
 import { formatCreditsAlert } from './credits';
 import { canControlMusic, musicItemTitle } from './music.shared';
@@ -53,8 +54,10 @@ export const MAX_TEXT_FILE_LENGTH = 20000;
 
 // NotSoAI response id -> if its prompt had someone else's text (a reply, a link, a file that isn't the user's own
 // upload). a conversation keeps its earlier turns, so that text is still there when the user replies to continue it.
-// a response that isn't in here (an older process, or `.refresh`) counts as having it
-const UNTRUSTED_RESPONSES = new Collections.BaseCollection<string, boolean>({expire: TRACK_DURATION});
+// a response that isn't in here (an older process) counts as having it; kept across `.refresh`
+const { UNTRUSTED_RESPONSES } = retainProcessState('notsobot.ts:tag.generate', () => ({
+  UNTRUSTED_RESPONSES: new Collections.BaseCollection<string, boolean>({expire: TRACK_DURATION}),
+}));
 
 export interface CommandArgsBefore {
   debug?: boolean,

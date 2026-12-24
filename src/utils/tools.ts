@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'async_hooks';
 import { URL } from 'url';
+import { retainProcessState } from './statemachine';
 
 import { onlyEmoji } from 'emoji-aware';
 import MiniSearch from 'minisearch';
@@ -2390,9 +2391,17 @@ export type ThinkingStatus = (translate: Translator['translate']) => Promise<str
 
 // each prefix run's thinking reply (the latest one, a tag's takes over from the command's), `editOrReply` stops it
 // before the command's own reply so the two can't race into separate messages
-const thinkingReplies = new WeakMap<Command.Context, ThinkingReply>();
 // set while a thinking reply edits itself (or `hold` puts something on it), those replies mustn't stop it
-const thinkingReplyOwnEdits = new AsyncLocalStorage<ThinkingReply>();
+// retained across `.refresh` so grafted command clients see in-flight thinking/run replies
+const {
+  runReplies,
+  thinkingReplies,
+  thinkingReplyOwnEdits,
+} = retainProcessState('notsobot.ts:utils.tools.replies', () => ({
+  runReplies: new WeakMap<Command.Context, RunReply>(),
+  thinkingReplies: new WeakMap<Command.Context, ThinkingReply>(),
+  thinkingReplyOwnEdits: new AsyncLocalStorage<ThinkingReply>(),
+}));
 
 enum RunReplyShows {
   REPLY = 'reply',
@@ -2411,8 +2420,6 @@ interface RunReply {
   replying: number,
   shows: RunReplyShows | null,
 }
-
-const runReplies = new WeakMap<Command.Context, RunReply>();
 
 function getRunReply(context: Command.Context): RunReply {
   let runReply = runReplies.get(context);
@@ -2573,7 +2580,9 @@ export class ThinkingReply {
     } finally {
       this.held = false;
       this.sent = true;
-      this.render();
+      if (!this.stopped && !this.replaced) {
+        this.render();
+      }
     }
   }
 
@@ -5112,9 +5121,16 @@ const COMPONENTS_V2_MAX_COMPONENTS = 40;
 const COMPONENTS_V2_MAX_TEXT = 4000;
 
 // user id -> shown, per cluster (someone using us in servers on other clusters can see it once on each)
-const prefixSlashTipShown = new Collections.BaseCollection<string, true>({expire: PREFIX_SLASH_TIP_EVERY});
 // the tip text displays we added to a components v2 reply, so editing with the same components moves it instead of adding another
-const prefixSlashTipDisplays = new WeakSet<object>();
+const {
+  prefixSlashTipDisplays,
+  prefixSlashTipShown,
+  selectedMediaLineDisplays,
+} = retainProcessState('notsobot.ts:utils.tools.tips', () => ({
+  prefixSlashTipDisplays: new WeakSet<object>(),
+  prefixSlashTipShown: new Collections.BaseCollection<string, true>({expire: PREFIX_SLASH_TIP_EVERY, unref: true}),
+  selectedMediaLineDisplays: new WeakSet<object>(),
+}));
 
 // error and warning replies (`replyError`) don't get the tip, even when an earlier reply of the same run had it
 export function skipPrefixSlashTip(context: ComponentContext | Command.Context | Interaction.InteractionContext): void {
@@ -5255,7 +5271,7 @@ async function addPrefixSlashTip(context: Command.Context, options: Command.Edit
 
 // Select Media's `-# Used your selected media · clears in 3 minutes` on the replies of a run whose media came from it
 // (`markSelectedMediaUsed`), placed like the prefix tip. an edit that doesn't set the content keeps the line it has
-const selectedMediaLineDisplays = new WeakSet<object>();
+// (retained in `prefixSlashTip` state above across `.refresh`)
 
 async function addSelectedMediaUsedLine<T extends Command.EditOrReply | Structures.InteractionEditOrRespond>(
   context: Command.Context | Interaction.InteractionContext,
@@ -5320,23 +5336,32 @@ function markPrefixSlashTipShown(context: Command.Context): void {
 // when this process started, as unix ms. `process.uptime()` so a `.refresh` (a module reload) keeps the cache's cutoff
 const PROCESS_STARTED_AT = Date.now() - Math.round(process.uptime() * 1000);
 
-// the context channel's cached messages, newest first by id. `context.messages` is the whole shard's cache.
-// the cache keeps an index per channel so this only goes through the ones in this channel.
-// that index is in insertion order, not chat order: an edit, a pin or the bot editing its own old message
-// (`MESSAGE_UPDATE`, `rest.editMessage`) inserts an old message at the end, where reversing it would make it the newest
-// in the channel. so they're sorted by id, and anything posted before this process started is left out: only those
-// stragglers can be that old (`rest.fetchMessages` never caches), and the media searches fetch history after the cache
+// Match fetchMessages' exclusive `before`. Edits and pins can put an older message at the end
+// of the channel index, so use the full snowflake for both the cutoff and the order.
 export function getRecentCachedChannelMessages(
   context: Command.Context | Interaction.InteractionContext | Interaction.InteractionAutoCompleteContext,
+  {before, channelId = context.channelId, cacheOnly = false}: {
+    before?: string,
+    channelId?: string,
+    cacheOnly?: boolean,
+  },
 ): Array<Structures.Message> {
-  if (!context.channelId) {
+  if (!channelId) {
     return [];
   }
+  const beforeId = before ? BigInt(before) : null;
+  // Ordinary messages expire before bot replies and logged messages. Don't page past a gap
+  // in the cache when Discord can supply the older history.
+  const since = cacheOnly ? PROCESS_STARTED_AT : Math.max(PROCESS_STARTED_AT, Date.now() - COMMAND_EDIT_DURATION);
   const messages: Array<Structures.Message> = [];
-  for (const [ , message ] of context.client.messages.getChannelMessages(context.channelId)) {
-    if (PROCESS_STARTED_AT <= Snowflake.timestamp(message.id)) {
-      messages.push(message);
+  for (const message of context.client.messages.getChannelMessages(channelId).values()) {
+    if (beforeId !== null && BigInt(message.id) >= beforeId) {
+      continue;
     }
+    if (message.interaction && message.hasFlagEphemeral && message.interaction.user.id !== context.userId) {
+      continue;
+    }
+    if (since <= Snowflake.timestamp(message.id)) messages.push(message);
   }
   return messages.sort((a, b) => {
     const x = BigInt(a.id), y = BigInt(b.id);
@@ -5354,16 +5379,8 @@ export function findCachedTagDirectoryIds(
   context: Command.Context | Interaction.InteractionContext | Interaction.InteractionAutoCompleteContext,
   limit: number,
 ): Array<string> {
-  const beforeId = (context instanceof Command.Context) ? BigInt(context.messageId) : null;
-  const messages = getRecentCachedChannelMessages(context).filter((message) => {
-    if (message.interaction && message.hasFlagEphemeral) {
-      return message.interaction.user.id === context.userId;
-    }
-    if (beforeId) {
-      return BigInt(message.id) <= beforeId;
-    }
-    return true;
-  });
+  const before = (context instanceof Command.Context) ? context.messageId : undefined;
+  const messages = getRecentCachedChannelMessages(context, {before, cacheOnly: true});
 
   const ids = new Set<string>();
   for (const message of messages) {

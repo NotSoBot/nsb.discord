@@ -20,6 +20,7 @@ import CommunitySettingsStore from '../../../stores/communitysettings';
 import VoiceNode from '../../../voicenode';
 import { Translator } from '../../i18n';
 import { UpsellFeatures, recordUpsell } from '../../../usageevents';
+import { retainProcessState } from '../../statemachine';
 
 
 // the api's queue limit for premium servers (100 otherwise), and for ones with a max member's slot, the most
@@ -132,7 +133,9 @@ export enum MusicVoteKinds {
 
 // votes for what's playing in each guild (`{kind}.{guildId}`), a new track (another item) starts them over
 // `started` drops a vote that never passed (the music stopped or the bot left) once it's older than `MUSIC_VOTE_MAX_AGE`
-const musicVotes = new Map<string, {itemId: string, started: number, userIds: Set<string>}>();
+const { musicVotes } = retainProcessState('notsobot.ts:music.shared', () => ({
+  musicVotes: new Map<string, {itemId: string, started: number, userIds: Set<string>}>(),
+}));
 const MUSIC_VOTE_MAX_AGE = 6 * 60 * 60 * 1000;
 
 // who's listening in `channel` (ours, `member`'s in it): not bots, not deafened, `member` always

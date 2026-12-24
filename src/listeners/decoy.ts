@@ -65,11 +65,12 @@ type DecoyContext = {client: ShardClient, guild: Structures.Guild, guildId: stri
 
 
 // expired: they didn't press it, unavailable: no reply to press it on (I can't post there), raid: no minute for them,
-// repeat: they pressed it a moment ago and posted again, elsewhere: they posted in another channel during their minute
-type GraceResult = {kind: 'expired' | 'kept' | 'repeat' | 'unavailable'} | {kind: 'raid', posters: number} | {kind: 'elsewhere', channelId: string};
+// repeat: they pressed it a moment ago and posted again, elsewhere: they posted in another channel during their minute,
+// post_failed: transient error prevented showing the prompt so do not ban/softban them
+type GraceResult = {kind: 'expired' | 'kept' | 'post_failed' | 'repeat' | 'unavailable'} | {kind: 'raid', posters: number} | {kind: 'elsewhere', channelId: string};
 // how one poster's minute ended, `elsewhere` is the channel they posted in (a person reads the reply first, a spam
 // account carries on posting everywhere)
-type GraceOutcome = {kind: 'expired' | 'kept'} | {kind: 'elsewhere', channelId: string};
+type GraceOutcome = {kind: 'expired' | 'kept' | 'post_failed'} | {kind: 'elsewhere', channelId: string};
 
 
 /**
@@ -173,20 +174,34 @@ class GracePrompt {
       style: MessageComponentButtonStyles.SECONDARY,
       run: (ctx: ComponentContext) => this.onHelp(ctx),
     });
-    try {
-      return await this.context.rest.createMessage(this.channelId, {
-        allowedMentions: {parse: [], repliedUser: true, users: Array.from(this.entries.keys())},
-        components,
-        content: this.content(),
-        messageReference: {channelId: this.channelId, failIfNotExists: false, guildId: this.context.guildId, messageId: this.replyToId},
-      });
-    } catch(error) {
-      // nothing to press it on, everyone waiting is removed like before
-      for (let userId of Array.from(this.entries.keys())) {
-        this.finish(userId, {kind: 'expired'});
+    const payload = {
+      allowedMentions: {parse: [], repliedUser: true, users: Array.from(this.entries.keys())},
+      components,
+      content: this.content(),
+      messageReference: {channelId: this.channelId, failIfNotExists: false, guildId: this.context.guildId, messageId: this.replyToId},
+    };
+    let lastError: any;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await this.context.rest.createMessage(this.channelId, payload);
+      } catch(error: any) {
+        lastError = error;
+        const status: number | undefined = error && error.response && error.response.statusCode;
+        const transient = !status || 500 <= status;
+        if (transient && attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          continue;
+        }
+        break;
       }
-      return null;
     }
+    const status: number | undefined = lastError && lastError.response && lastError.response.statusCode;
+    const outcome: GraceOutcome = (!status || 500 <= status) ? {kind: 'post_failed'} : {kind: 'expired'};
+    log.warn(`Decoy grace prompt failed to post in ${this.channelId} (${status || 'network'})`, lastError);
+    for (let userId of Array.from(this.entries.keys())) {
+      this.finish(userId, outcome);
+    }
+    return null;
   }
 
   async onKeep(ctx: ComponentContext): Promise<void> {
@@ -233,9 +248,9 @@ function respondEphemeral(ctx: ComponentContext, content: string) {
 class DecoyListener extends Listener {
   // `guild id.user id` -> the rest of what they posted meanwhile (in the decoy, or the post elsewhere that ended their
   // minute), deleted with the first one
-  inProgress = new Collections.BaseCollection<string, Array<{channelId: string, messageId: string}>>({expire: IN_PROGRESS_EXPIRE});
+  inProgress = new Collections.BaseCollection<string, Array<{channelId: string, messageId: string}>>({expire: IN_PROGRESS_EXPIRE, unref: true});
   // guild id -> when my notice was last posted again
-  reposted = new Collections.BaseCollection<string, number>({expire: NOTICE_REPOST_COOLDOWN});
+  reposted = new Collections.BaseCollection<string, number>({expire: NOTICE_REPOST_COOLDOWN, unref: true});
   // guild id -> the check once the cooldown's over, for a notice deleted again during it (it was dropped, the channel
   // stayed without a notice while members posting there got softbanned)
   repostChecks = new Map<string, ReturnType<typeof setTimeout>>();
@@ -243,7 +258,7 @@ class DecoyListener extends Listener {
   prompts = new Map<string, GracePrompt>();
   // `guild id.user id` -> when they pressed "I'm not a bot", see `DECOY_KEPT_REPEAT_TIME`. in memory: a server's
   // messages always reach this cluster, a restart forgets it like it forgets the minute
-  kept = new Collections.BaseCollection<string, number>({expire: DECOY_KEPT_REPEAT_TIME});
+  kept = new Collections.BaseCollection<string, number>({expire: DECOY_KEPT_REPEAT_TIME, unref: true});
   // decoy channel id -> user id -> when they last posted there, for the raid count
   posters = new Map<string, Map<string, number>>();
   // `guild id.user id` -> the reply they're in their minute on, a post in any other channel ends it
@@ -466,6 +481,11 @@ class DecoyListener extends Listener {
       await this.deletePending(context, pending);
       this.kept.set(key, Date.now());
       this.log(context, decoy, {action: 'kept', attachments, clean: 0, content, elsewhere: null, raid: 0, reason: null, repeat: false, user, warned: false});
+      return;
+    }
+    if (grace.kind === 'post_failed') {
+      await this.deleteMessage(message);
+      await this.deletePending(context, pending);
       return;
     }
     const raid = (grace.kind === 'raid') ? grace.posters : 0;

@@ -11,6 +11,7 @@ import { displayReply, formatTime } from '../../../utils';
 import { memberOrUser } from '../../parameters';
 import VoiceNode, { ListenEndReason, VoiceListenError } from '../../../voicenode';
 import { Languages, getTranslator, getTranslatorForLanguage, languageFromLocale } from '../../i18n';
+import { retainProcessState } from '../../statemachine';
 
 import { replySongs } from './media.av.tools.identify';
 import { createMessage as replyMusicInfo } from './music.info';
@@ -32,7 +33,9 @@ const STOP_BUTTON_PADDING = 30 * 1000;
 const LISTEN_COOLDOWN = 2 * 1000;
 // by user id, when they can listen again (this cluster's, where the server's music is). While one runs it's when it
 // would end at the latest plus the cooldown, so they can't start one in another server meanwhile
-const cooldowns = new Map<string, number>();
+const { cooldowns } = retainProcessState('notsobot.ts:music.listen', () => ({
+  cooldowns: new Map<string, number>(),
+}));
 
 function setCooldown(userId: string, until: number) {
   const now = Date.now();

@@ -10,6 +10,7 @@ import {
   ApiGatewayRequestMethods,
 } from '../apievents';
 import { captureError } from '../sentry';
+import { retainProcessState } from '../utils/statemachine';
 import { requestAllGuildMembers } from '../utils/tools';
 import VoiceNode from '../voicenode';
 
@@ -28,9 +29,11 @@ const FULL_LOAD_MAX_MEMBERS = 25000;
 const FULL_LOAD_COOLDOWN = 10 * 60 * 1000;
 const MEMBER_REQUEST_TIMEOUT = 10000;
 // guild id -> when it was last loaded in full, dropped once the cooldown is over (it kept every server ever asked about)
-const fullLoads = new Collections.BaseCollection<string, number>({expire: FULL_LOAD_COOLDOWN});
 // the full load going for a server, requests at once for one wait on it instead of each asking for all its members
-const fullLoading = new Map<string, Promise<unknown>>();
+const { fullLoading, fullLoads } = retainProcessState('notsobot.ts:listeners.apirequests', () => ({
+  fullLoading: new Map<string, Promise<unknown>>(),
+  fullLoads: new Collections.BaseCollection<string, number>({expire: FULL_LOAD_COOLDOWN, unref: true}),
+}));
 
 
 class ApiRequestError extends Error {

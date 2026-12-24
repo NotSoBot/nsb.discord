@@ -19,10 +19,17 @@ import { incrementCounter } from '../metrics';
 //     retry loop can't keep the resolver's slots full
 // `notsobot_dns_lookups_total{result}` counts them: hit, miss, joined (shared a query in flight), stale, failed
 
-const FRESH_MS = 60 * 1000;
-const STALE_MS = 6 * 60 * 60 * 1000;
-const SLOW_MS = 2000;
-const FAILURE_MS = 1000;
+export const DNS_CACHE_TIMINGS = {
+  FRESH_MS: 60 * 1000,
+  STALE_MS: 6 * 60 * 60 * 1000,
+  SLOW_MS: 2000,
+  ABANDON_MS: 30 * 1000,
+  FAILURE_MS: 1000,
+};
+const FRESH_MS = DNS_CACHE_TIMINGS.FRESH_MS;
+const STALE_MS = DNS_CACHE_TIMINGS.STALE_MS;
+const SLOW_MS = DNS_CACHE_TIMINGS.SLOW_MS;
+const FAILURE_MS = DNS_CACHE_TIMINGS.FAILURE_MS;
 // the bot only connects to a few hosts (discord, its cdn, the api, voice servers), this only stops it growing forever
 const MAX_ENTRIES = 2000;
 // a name that doesn't exist isn't a resolver failure, the last answer isn't used for it
@@ -120,18 +127,18 @@ function failOrStale(waiter: Waiter, entry: CacheEntry, now: number): void {
   }
 }
 
-function resolve(key: string, hostname: string, options: dns.LookupOptions, entry: CacheEntry): void {
+function resolve(key: string, hostname: string, options: dns.LookupOptions, entry: CacheEntry, currentWaiters: Array<Waiter>): void {
   const original = state.original!;
   let settled = false;
+  let abandoned = false;
 
   // a slow resolver doesn't hold up connections that have an answer to use, the lookup still finishes for the cache
   const slowTimer = setTimeout(() => {
     const now = Date.now();
-    if (!settled && entry.pending && hasStale(entry, now)) {
+    if (!settled && !abandoned && entry.pending === currentWaiters && hasStale(entry, now)) {
       entry.slow = true;
       useStale(hostname, entry, `is taking over ${SLOW_MS}ms`, now);
-      const waiters = entry.pending;
-      entry.pending = [];
+      const waiters = currentWaiters.splice(0);
       for (const waiter of waiters) {
         count('stale');
         answer(waiter, null, entry.addresses);
@@ -140,13 +147,43 @@ function resolve(key: string, hostname: string, options: dns.LookupOptions, entr
   }, SLOW_MS);
   slowTimer.unref();
 
+  // if the OS resolver hangs indefinitely (or past STALE_MS), detach this attempt so future callers retry instead of
+  // joining a dead waiters array forever. A late *successful* answer still refreshes the cache without touching a newer attempt
+  const abandonTimer = setTimeout(() => {
+    if (settled || abandoned || entry.pending !== currentWaiters) {
+      return;
+    }
+    abandoned = true;
+    entry.pending = null;
+    entry.slow = false;
+    const now = Date.now();
+    const failure: NodeJS.ErrnoException = Object.assign(
+      new Error(`getaddrinfo EAI_AGAIN ${hostname} (timed out after ${DNS_CACHE_TIMINGS.ABANDON_MS}ms)`),
+      {code: 'EAI_AGAIN', syscall: 'getaddrinfo', hostname},
+    );
+    entry.error = failure;
+    entry.errorUntil = now + FAILURE_MS;
+    if (hasStale(entry, now)) {
+      useStale(hostname, entry, `timed out after ${DNS_CACHE_TIMINGS.ABANDON_MS}ms`, now);
+    }
+    const waiters = currentWaiters.splice(0);
+    for (const waiter of waiters) {
+      failOrStale(waiter, entry, now);
+    }
+  }, DNS_CACHE_TIMINGS.ABANDON_MS);
+  abandonTimer.unref();
+
   original(hostname, {...options, all: true}, (error, addresses) => {
     settled = true;
     clearTimeout(slowTimer);
+    clearTimeout(abandonTimer);
     const now = Date.now();
-    const waiters = entry.pending || [];
-    entry.pending = null;
-    entry.slow = false;
+    const isCurrentAttempt = !abandoned && entry.pending === currentWaiters;
+    const waiters = isCurrentAttempt ? currentWaiters.splice(0) : [];
+    if (isCurrentAttempt) {
+      entry.pending = null;
+      entry.slow = false;
+    }
 
     if (!error && Array.isArray(addresses) && addresses.length) {
       entry.addresses = addresses;
@@ -157,6 +194,10 @@ function resolve(key: string, hostname: string, options: dns.LookupOptions, entr
       for (const waiter of waiters) {
         answer(waiter, null, addresses);
       }
+      return;
+    }
+
+    if (!isCurrentAttempt) {
       return;
     }
 
@@ -232,8 +273,9 @@ function cachedLookup(hostname: string, options: any, callback?: LookupCallback)
   }
 
   count('miss');
-  entry.pending = [waiter];
-  resolve(key, hostname, lookupOptions, entry);
+  const currentWaiters: Array<Waiter> = [waiter];
+  entry.pending = currentWaiters;
+  resolve(key, hostname, lookupOptions, entry, currentWaiters);
 }
 
 // `util.promisify(dns.lookup)` resolves with `{address, family}` (or the list for `all`), like node's own

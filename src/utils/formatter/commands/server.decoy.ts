@@ -14,6 +14,7 @@ import { Parameters, displayDetailsLine, displayReply, displayTimestamp, formatD
 import { formatWarningWeight, resolveGuildWarningAuto } from './moderation.autowarn';
 import { DM_OFF_VALUES, DM_ON_VALUES } from './settings.server.set.dms';
 import { UserError } from '../../errors';
+import { retainProcessState } from '../../statemachine';
 
 
 export const COMMAND_ID = 'server.decoy.status';
@@ -44,8 +45,10 @@ const EVERYONE_DENY = Permissions.ADD_REACTIONS | Permissions.CREATE_PUBLIC_THRE
 const BOT_ALLOW = Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.READ_MESSAGE_HISTORY |
   Permissions.MANAGE_WEBHOOKS | Permissions.MANAGE_MESSAGES | Permissions.ADD_REACTIONS | Permissions.USE_EXTERNAL_EMOJIS;
 
-// channel id -> when it was renamed
-const renames = new Map<string, Array<number>>();
+// channel id -> when it was renamed, kept across `.refresh`
+const { renames } = retainProcessState('notsobot.ts:server.decoy', () => ({
+  renames: new Map<string, Array<number>>(),
+}));
 
 
 type Context = Command.Context | Interaction.InteractionContext;

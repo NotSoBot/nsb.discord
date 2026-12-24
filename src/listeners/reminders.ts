@@ -113,6 +113,10 @@ class ReminderInterval extends Listener {
     }
   }
 
+  private catchingUp = false;
+  private generation = 0;
+  private scanning = false;
+
   async executeReminder(
     shard: ShardClient,
     reminder: RestResponsesRaw.Reminder,
@@ -230,11 +234,16 @@ class ReminderInterval extends Listener {
 
   async deleteHandledReminder(shard: ShardClient, reminderId: string, attempt: number = 0): Promise<void> {
     this.stopDeleteRetry(reminderId);
+    const gen = this.generation;
     try {
       await deleteReminder({client: shard}, reminderId, 'discord');
     } catch(error) {
       // a 404 means it's already gone
       if (!(error.response && error.response.statusCode === 404)) {
+        // do not arm a new retry timer if `stop()` ran while the DELETE was in flight
+        if (gen !== this.generation) {
+          return;
+        }
         // keep it in `handled` so we don't send it again, and retry the delete with backoff
         const delay = Math.min(this.deleteRetryMin * Math.pow(2, attempt), this.deleteRetryMax);
         log.error(`Failed to delete reminder ${reminderId}, retrying in ${delay}ms`, error);
@@ -307,13 +316,23 @@ class ReminderInterval extends Listener {
 
     // Maybe limit to less than a week old?
     const reminders = await this.fetchReminders(shard, 0, timestampMax);
-    for (let [reminderId, reminder] of reminders) {
-      if (this.isKnown(reminderId)) {
-        continue;
-      }
-      const content = this.createReminderText(reminder, true);
-      await this.executeReminder(shard, reminder, content);
+    const pending = Array.from(reminders.values()).filter((reminder) => !this.isKnown(reminder.id));
+    if (!pending.length) {
+      return;
     }
+    // bounded concurrency prevents rate-limited DM retries (up to 12.5m) from blocking unrelated guild reminders
+    const workers = Math.min(4, pending.length);
+    let nextIndex = 0;
+    await Promise.all(Array.from({length: workers}, async () => {
+      while (nextIndex < pending.length) {
+        const reminder = pending[nextIndex++];
+        if (this.isKnown(reminder.id)) {
+          continue;
+        }
+        const content = this.createReminderText(reminder, true);
+        await this.executeReminder(shard, reminder, content);
+      }
+    }));
   }
 
   async scanForReminders(cluster: ClusterClient, timestampMin?: number, timestampMax?: number) {
@@ -384,20 +403,34 @@ class ReminderInterval extends Listener {
     this.startup(cluster).catch((error) => {
       log.error('Failed to scan for reminders on startup', error);
     });
-    this.interval.start(this.intervalTime, () => {
-      this.scanForReminders(cluster).catch((error) => {
+    this.interval.start(this.intervalTime, async () => {
+      if (this.scanning) {
+        return;
+      }
+      this.scanning = true;
+      try {
+        await this.scanForReminders(cluster);
+      } catch(error) {
         log.error('Failed to scan for reminders', error);
-      });
+      } finally {
+        this.scanning = false;
+      }
     });
     // send overdue ones that nothing scheduled, then schedule the ones due before the next catch up
     // (both skip reminders that are already scheduled or being sent)
     this.catchUpInterval.start(this.catchUpIntervalTime, async () => {
+      if (this.catchingUp) {
+        return;
+      }
+      this.catchingUp = true;
       try {
         const now = Date.now();
         await this.scanForRemindersExpired(cluster, now - 2000);
         await this.scanForReminders(cluster, now - 2000, now + this.catchUpIntervalTime + this.scanMargin);
       } catch(error) {
         log.error('Failed to catch up on reminders', error);
+      } finally {
+        this.catchingUp = false;
       }
     });
 
@@ -448,6 +481,7 @@ class ReminderInterval extends Listener {
 
   stop(cluster: ClusterClient | ShardClient) {
     super.stop(cluster);
+    this.generation++;
     this.interval.stop();
     this.catchUpInterval.stop();
     for (let [reminderId, item] of this.reminders) {

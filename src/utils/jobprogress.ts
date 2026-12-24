@@ -28,8 +28,8 @@ export function bindJobProgressEdit(restRequest: RestRequest): void {
 }
 
 export class JobProgress {
+  private cooldownUntil = 0;
   private shownAt = Date.now();
-  private stopped = false;
 
   constructor(private text: string | null) {}
 
@@ -39,7 +39,7 @@ export class JobProgress {
     text: string | null,
     edit: () => Promise<void>,
   ): Promise<void> {
-    if (this.stopped || text === this.text) return;
+    if (Date.now() < this.cooldownUntil || text === this.text) return;
     const interval = status === 'queued' ? QUEUE_EDIT_INTERVAL : STATUS_EDIT_INTERVAL;
     if (this.text && Date.now() - this.shownAt < interval) return;
 
@@ -50,13 +50,12 @@ export class JobProgress {
       this.text = text;
       this.shownAt = Date.now();
     } catch (error) {
-      // A rate limit on an optional update mustn't cancel the job and send another error reply.
-      // Leave the next edit for the result, error or timeout.
+      // A rate limit on an optional update mustn't cancel the job or permanently freeze updates on a long job.
       if (
         (error instanceof HTTPError && error.response.statusCode === 429) ||
         (error instanceof RequestRefusedError && RATE_LIMIT_REFUSALS.has(error.reason))
       ) {
-        this.stopped = true;
+        this.cooldownUntil = Date.now() + QUEUE_EDIT_INTERVAL;
         return;
       }
       throw error;

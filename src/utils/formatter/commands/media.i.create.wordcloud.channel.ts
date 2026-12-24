@@ -7,7 +7,7 @@ import { Translator, getTranslator } from '../../i18n';
 
 import { mediaICreateWordcloud, mediaICreateWordcloudBackground } from '../../../api';
 import { RestResponsesRaw } from '../../../api/types';
-import { displayDetailsLine, displayReply, jobReply } from '../../../utils';
+import { displayDetailsLine, displayReply, getRecentCachedChannelMessages, jobReply } from '../../../utils';
 
 
 export const MAX_FETCHES = 10;
@@ -149,25 +149,12 @@ export async function fetchMessages(
     }
   }
 
-  // cached messages can be newer than the starting cursor (reply/before), skip those
-  let startBefore: bigint | null = null;
-  if (before) {
-    try {
-      startBefore = BigInt(before);
-    } catch(error) {
-      startBefore = null;
-    }
-  }
-
   // one per message that has words left after cleaning, those are what `max` counts
   const texts: Array<string> = [];
   if (args.channel) {
-    for (let message of args.channel.messages.toArray().reverse()) {
+    for (const message of getRecentCachedChannelMessages(context, {before, channelId})) {
       if (limit <= texts.length) {
         break;
-      }
-      if (startBefore !== null && startBefore <= BigInt(message.id)) {
-        continue;
       }
       // advance the cursor even for skipped messages so the next fetch doesn't overlap and double count
       before = message.id;

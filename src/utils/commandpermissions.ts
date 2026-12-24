@@ -2,6 +2,7 @@ import { Collections, Command, Interaction, Structures } from 'detritus-client';
 import type { ComponentContext } from 'detritus-client/lib/utils';
 
 import { GuildPrefixCommandPermissions } from '../constants';
+import { retainProcessState } from './statemachine';
 
 
 // the server's discord command permissions (Server Settings > Integrations), loaded on first use per server
@@ -10,10 +11,12 @@ import { GuildPrefixCommandPermissions } from '../constants';
 // non-admin command in it used to ask again
 const RETRY_AFTER = 5 * 60 * 1000;
 // These are passive caches. Their expiry sweeps should never keep a process alive by themselves.
-const failures = new Collections.BaseCollection<string, number>({expire: RETRY_AFTER, unref: true});
 // the ones discord refused (403, the install has no `applications.commands` scope) apart from the ones that just
 // didn't work (a 5xx, a timeout): only the first says there are no command permissions to go by
-const refusals = new Collections.BaseCollection<string, number>({expire: RETRY_AFTER, unref: true});
+const { failures, refusals } = retainProcessState('notsobot.ts:utils.commandpermissions', () => ({
+  failures: new Collections.BaseCollection<string, number>({expire: RETRY_AFTER, unref: true}),
+  refusals: new Collections.BaseCollection<string, number>({expire: RETRY_AFTER, unref: true}),
+}));
 
 // (a button press too: only its `client` is read)
 type AnyContext = Command.Context | Interaction.InteractionContext | ComponentContext;

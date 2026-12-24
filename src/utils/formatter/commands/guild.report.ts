@@ -65,6 +65,7 @@ import {
   fetchMemberOrUserById,
   renderEphemeralDisplay,
 } from '../../../utils';
+import { retainProcessState } from '../../statemachine';
 
 import { createQuoteMemberOptions, createQuoteOptions } from './fun.quote';
 import { findResponseInvoker } from './report';
@@ -132,11 +133,23 @@ interface ReportRedraw {
 // a dashboard change short when a press comes in). one report's messages are edited at a time per server, so however many
 // changes come in it never sends more than one edit at once per server (and detritus waits out any 429 on its own), and a
 // newer state is always drawn after an older one, never raced by it
-const reportUpdates = new Map<string, Map<string, ReportRedraw>>();
-const reportUpdateWorkers = new Map<string, {wake: () => void}>();
-// the newest snapshot seen of each report (by its `version`, every write bumps it): a dashboard event delayed in redis,
-// a reply's snapshot or a press's PATCH answer that's older than one already queued or drawn used to be drawn over it
-const newestReports = new Collections.BaseCollection<string, RestResponsesRaw.GuildReport>({expire: 60 * 60 * 1000});
+const {
+  deliveredReportReplies,
+  newestReports,
+  reporterNotices,
+  reportUpdateWorkers,
+  reportUpdates,
+} = retainProcessState('notsobot.ts:guild.report', () => ({
+  // Older APIs without a claim route can only deduplicate replays in this process.
+  deliveredReportReplies: new Collections.BaseCollection<string, boolean>({expire: 15 * 60 * 1000}),
+  // the newest snapshot seen of each report (by its `version`, every write bumps it): a dashboard event delayed in redis,
+  // a reply's snapshot or a press's PATCH answer that's older than one already queued or drawn used to be drawn over it
+  newestReports: new Collections.BaseCollection<string, RestResponsesRaw.GuildReport>({expire: 60 * 60 * 1000}),
+  // the reports waiting to DM their reporter, by report id, with when the latest change was made
+  reporterNotices: new Map<string, {created: number, timeout: ReturnType<typeof setTimeout>}>(),
+  reportUpdateWorkers: new Map<string, {wake: () => void}>(),
+  reportUpdates: new Map<string, Map<string, ReportRedraw>>(),
+}));
 
 // Replies can arrive out of order without bumping the version. At equal versions prefer the larger reply count.
 function getNewestReport(report: RestResponsesRaw.GuildReport): RestResponsesRaw.GuildReport {
@@ -157,8 +170,6 @@ function getNewestReport(report: RestResponsesRaw.GuildReport): RestResponsesRaw
 // a report resolved or dismissed DMs its reporter after this long, so a misclick that's undone right away (reopened, or
 // switched between resolve and dismiss) only sends where it ended up, or nothing
 const REPORTER_NOTICE_DELAY = 30000;
-// the reports waiting to DM their reporter, by report id, with when the latest change was made
-const reporterNotices = new Map<string, {created: number, timeout: ReturnType<typeof setTimeout>}>();
 
 // the reporter can't see the conversation anywhere but their DMs, so a whole reply (`MAX_GUILD_REPORT_MESSAGE_LENGTH`) always
 // fits: in an embed field (1024) and, with the report's preview, in a 2000 character text message
@@ -959,6 +970,15 @@ export async function onGuildReportMuteComponent(context: ComponentContext, guil
       description: `${StatusEmojis.WARNING} ${(key) ? translateMaybe(key, apiError.message) : apiError.message}`,
     }));
   }
+  const existingNotice = reporterNotices.get(reportId);
+  if (existingNotice) {
+    clearTimeout(existingNotice.timeout);
+    reporterNotices.delete(reportId);
+  }
+  const latestReport = newestReports.get(reportId);
+  if (latestReport) {
+    newestReports.set(reportId, {...latestReport, reporter_muted: true});
+  }
   const components = new Components();
   components.createActionRow().createButton({label: translate('report_message_dm.view_report'), url: `${Domains.STABLE}/dashboard/reports?tab=servers`});
   return context.editOrRespond(renderEphemeralDisplay(context, translator, {
@@ -971,7 +991,8 @@ export async function onGuildReportMuteComponent(context: ComponentContext, guil
 // resolved or dismissed from a button or the dashboard, DMed after `REPORTER_NOTICE_DELAY` with whatever it is then. only
 // the cluster with the server's shard gets here
 function queueReporterNotice(shard: ShardClient, report: RestResponsesRaw.GuildReport, created: number): void {
-  const queued = reporterNotices.get(report.id);
+  const latest = getNewestReport(report);
+  const queued = reporterNotices.get(latest.id);
   if (queued) {
     if (created < queued.created) {
       return;
@@ -979,18 +1000,19 @@ function queueReporterNotice(shard: ShardClient, report: RestResponsesRaw.GuildR
     clearTimeout(queued.timeout);
   }
   const timeout = setTimeout(() => {
-    reporterNotices.delete(report.id);
-    if (report.status === ReportStatuses.OPEN || report.reporter_muted) {
+    reporterNotices.delete(latest.id);
+    const current = newestReports.get(latest.id) || latest;
+    if (current.status === ReportStatuses.OPEN || current.reporter_muted) {
       return;
     }
-    sendReporterDm(shard, report, null).catch((error) => {
+    sendReporterDm(shard, current, null).catch((error) => {
       // closed dms (or a deleted account) are expected
       if (error.code !== DiscordAbortCodes.INVALID_MESSAGE_SEND_USER) {
-        log.error(`Failed to DM guild report ${report.id}'s status to ${report.user_id}`, error);
+        log.error(`Failed to DM guild report ${current.id}'s status to ${current.user_id}`, error);
       }
     });
   }, REPORTER_NOTICE_DELAY);
-  reporterNotices.set(report.id, {created, timeout});
+  reporterNotices.set(latest.id, {created, timeout});
 }
 
 
@@ -1009,9 +1031,6 @@ async function retryReportRequest<T>(request: () => Promise<T>): Promise<T> {
     }
   }
 }
-
-// Older APIs without a claim route can only deduplicate replays in this process.
-const deliveredReportReplies = new Collections.BaseCollection<string, boolean>({expire: 15 * 60 * 1000});
 
 // a reply on a report from either side (the bot's Respond buttons or the dashboard). a moderator's is DMed to the reporter
 // as "the moderators", then either side's goes in the report's thread on each of its logger messages

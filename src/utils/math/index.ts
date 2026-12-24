@@ -14,6 +14,7 @@ import {
   SESSION_IDLE_TIME,
 } from './worker';
 import { log } from '../../log';
+import { retainProcessState } from '../statemachine';
 
 export { ERROR_TIMEOUT_MESSAGE as MATH_ERROR_TIMEOUT_MESSAGE };
 
@@ -237,9 +238,9 @@ class MathPool {
   private lastSession: number = 0;
   // sessions whose worker got restarted since their last equation. tags don't dispose their session, so both of these
   // forget it once it hasn't been used for as long as the worker keeps its parser
-  private resetSessions = new BaseCollection<number, true>({expire: SESSION_IDLE_TIME});
+  private resetSessions = new BaseCollection<number, true>({expire: SESSION_IDLE_TIME, unref: true});
   // a session's parser lives in one worker, so its equations always go to that one
-  private sessionWorkers = new BaseCollection<number, MathPoolWorker>({expire: SESSION_IDLE_TIME});
+  private sessionWorkers = new BaseCollection<number, MathPoolWorker>({expire: SESSION_IDLE_TIME, unref: true});
   private workers: Array<MathPoolWorker> = [];
 
   constructor(size: number) {
@@ -283,10 +284,10 @@ class MathPool {
   }
 }
 
-// one per process, created on first use
-let pool: MathPool | null = null;
+// one per process, created on first use and retained across `.refresh` so workers and intervals aren't leaked
+const poolState = retainProcessState('notsobot.ts:utils.math.pool', () => ({pool: null as MathPool | null}));
 function getPool(): MathPool {
-  return pool = pool || new MathPool(POOL_SIZE);
+  return poolState.pool = poolState.pool || new MathPool(POOL_SIZE);
 }
 
 

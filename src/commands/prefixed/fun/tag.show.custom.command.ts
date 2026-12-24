@@ -6,6 +6,7 @@ import TagCustomCommandStore, { TagCustomCommandStored } from '../../../stores/t
 import UserStore from '../../../stores/users';
 import { recordUnknownPrefixCommand } from '../../../usageevents';
 import { Formatter } from '../../../utils';
+import { retainProcessState } from '../../../utils/statemachine';
 
 import { BaseCommand } from '../basecommand';
 
@@ -14,7 +15,9 @@ export const COMMAND_NAME = '';
 
 // this command is the fallback for every prefixed message that matches no other command (`.hello`, `...`), only the
 // ones that found a custom command are logged as a use. `onFinally` only gets the context
-const MATCHED_CONTEXTS = new WeakSet<Command.Context>();
+const { MATCHED_CONTEXTS } = retainProcessState('notsobot.ts:commands.tag.show.custom', () => ({
+  MATCHED_CONTEXTS: new WeakSet<Command.Context>(),
+}));
 
 export default class TagShowCustomCommand extends BaseCommand {
   constructor(client: CommandClient) {

@@ -14,6 +14,7 @@ import PaginatorsStore from '../../../stores/paginators';
 import { DisplayPayload, Paginator, displayDetails, displayDetailsLine, displayReply, formatTime, renderEphemeralDisplay } from '../../../utils';
 import VoiceNode from '../../../voicenode';
 import { Translator, getCachedTranslator } from '../../i18n';
+import { retainProcessState } from '../../statemachine';
 
 import {
   MusicVoteKinds,
@@ -616,8 +617,10 @@ async function showMusicControlsMessage(
 }
 
 
-// the track a control wants `music info`'s pages to show next, wherever it moved to (taken by its `onPage`)
-const musicPaginatorItemIds = new WeakMap<Paginator, string>();
+// the track a control wants `music info`'s pages to show next, wherever it moved to (taken by its `onPage`), kept across `.refresh`
+const { musicPaginatorItemIds } = retainProcessState('notsobot.ts:music.controls', () => ({
+  musicPaginatorItemIds: new WeakMap<Paginator, string>(),
+}));
 
 export function takeMusicPaginatorItemId(paginator: Paginator): string | undefined {
   const itemId = musicPaginatorItemIds.get(paginator);

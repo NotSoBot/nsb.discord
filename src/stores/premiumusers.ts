@@ -11,31 +11,38 @@ import { RedisChannels } from '../constants';
 import { ApiEventsSpewer, ApiEventsSpewerEvents } from '../apievents';
 import { RedisPayloads } from '../types';
 import { LoadOnce } from '../utils/loadonce';
+import { retainProcessState } from '../utils/statemachine';
 
 
 const RETRY_LOAD_AFTER = 30 * 1000;
 
-let sharedPremiumPromise: Promise<RestResponsesRaw.FetchDiscordPremium> | null = null;
-let applyPremiumUsersSnapshot: ((data: RestResponsesRaw.FetchDiscordPremium) => void) | null = null;
-let applyPremiumServersSnapshot: ((data: RestResponsesRaw.FetchDiscordPremium) => void) | null = null;
+const sharedPremiumState = retainProcessState('notsobot.ts:stores.discordPremium.shared', () => ({
+  promise: null as Promise<RestResponsesRaw.FetchDiscordPremium> | null,
+  onUsers: null as ((data: RestResponsesRaw.FetchDiscordPremium) => void) | null,
+  onServers: null as ((data: RestResponsesRaw.FetchDiscordPremium) => void) | null,
+}));
+
+export function registerPremiumServersSnapshot(apply: (data: RestResponsesRaw.FetchDiscordPremium) => void): void {
+  sharedPremiumState.onServers = apply;
+}
 
 export function loadSharedDiscordPremium(context: RequestContext): Promise<RestResponsesRaw.FetchDiscordPremium> {
-  if (!sharedPremiumPromise) {
-    sharedPremiumPromise = fetchDiscordPremium(context)
+  if (!sharedPremiumState.promise) {
+    sharedPremiumState.promise = fetchDiscordPremium(context)
       .then((data) => {
-        if (applyPremiumUsersSnapshot) {
-          applyPremiumUsersSnapshot(data);
+        if (sharedPremiumState.onUsers) {
+          sharedPremiumState.onUsers(data);
         }
-        if (applyPremiumServersSnapshot) {
-          applyPremiumServersSnapshot(data);
+        if (sharedPremiumState.onServers) {
+          sharedPremiumState.onServers(data);
         }
         return data;
       })
       .finally(() => {
-        sharedPremiumPromise = null;
+        sharedPremiumState.promise = null;
       });
   }
-  return sharedPremiumPromise;
+  return sharedPremiumState.promise;
 }
 
 
@@ -43,11 +50,11 @@ export function loadSharedDiscordPremium(context: RequestContext): Promise<RestR
 class PremiumUsersStore extends Store<string, true> {
   loader = new LoadOnce<string>(RETRY_LOAD_AFTER);
 
-  constructor() {
-    super();
-    applyPremiumUsersSnapshot = (data) => {
-      const updated = (this.loader as any).updatedWhileLoading as Set<string> | undefined;
-      this.applySnapshot(data.discord_user_ids, updated || new Set());
+  bindSnapshot(): void {
+    sharedPremiumState.onUsers = (data) => {
+      this.loader.hydrate(data, (snapshot, updated) => {
+        this.applySnapshot(snapshot.discord_user_ids, updated);
+      });
     };
   }
 
@@ -80,6 +87,7 @@ class PremiumUsersStore extends Store<string, true> {
   }
 
   create(cluster: ClusterClient, apiEvents: ApiEventsSpewer) {
+    this.bindSnapshot();
     const subscriptions: Array<EventSubscription> = [];
     if (typeof((this as any).generation) === 'number') {
       (this as any).generation++;
@@ -112,4 +120,6 @@ class PremiumUsersStore extends Store<string, true> {
   }
 }
 
-export default new PremiumUsersStore();
+const store = new PremiumUsersStore();
+store.bindSnapshot();
+export default store;

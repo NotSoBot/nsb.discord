@@ -9,6 +9,7 @@ import { getSlashCommandIds } from './commands/interactions/basecommand';
 import { replyWarning } from './commands/errors';
 import { CommandMetadata } from './commands/prefixed/basecommand';
 import { runWithCommandContext } from './sentry';
+import { retainProcessState } from './utils/statemachine';
 import { getUnknownCommandWord, recordUnknownPrefixCommand } from './usageevents';
 
 import CommandResponsesStore from './stores/commandresponses';
@@ -732,27 +733,31 @@ export class NotSoCommandClient extends CommandClient {
 
 // channel id -> when we last said the server's settings couldn't be loaded
 const SETTINGS_FETCH_FAILED_REPLY_INTERVAL = 60 * 1000;
-const settingsFetchFailedReplies = new Collections.BaseCollection<string, number>({expire: SETTINGS_FETCH_FAILED_REPLY_INTERVAL});
-
 // `channel id.user id` -> when we last showed them a block rule's message
 const BLOCKED_MESSAGE_REPLY_INTERVAL = 30 * 1000;
-const blockedMessageReplies = new Collections.BaseCollection<string, number>({expire: BLOCKED_MESSAGE_REPLY_INTERVAL});
-
 // `channel id.user id.command name` -> when we last reacted to them using a blocked command
 const NOT_ALLOWED_REACTION_INTERVAL = 5 * 60 * 1000;
-const notAllowedReactions = new Collections.BaseCollection<string, number>({expire: NOT_ALLOWED_REACTION_INTERVAL});
-
 // user id -> told that prefix commands ended, per cluster
 const PREFIX_ENDED_NOTICE_INTERVAL = 10 * 60 * 1000;
-const prefixEndedNotices = new Collections.BaseCollection<string, true>({expire: PREFIX_ENDED_NOTICE_INTERVAL});
 
-// the prefix each message's command was typed with (`getCommand`), '' for an auto-embed or a reply to the ai
-const commandPrefixes = new WeakMap<Command.Context, string>();
-
-// getAttributes and getCommand both check the same reply, only hit the api once per message
-const aiResponseChecks = new WeakMap<Structures.Message, Promise<boolean>>();
-// per context, an edit re-runs with a new one and could've added or removed the mention
-const aiCommandChecks = new WeakMap<Command.Context, Promise<boolean>>();
+// retained across `.refresh` so grafted command clients share cooldowns and in-flight command context maps
+const {
+  aiCommandChecks,
+  aiResponseChecks,
+  blockedMessageReplies,
+  commandPrefixes,
+  notAllowedReactions,
+  prefixEndedNotices,
+  settingsFetchFailedReplies,
+} = retainProcessState('notsobot.ts:commandclient.state', () => ({
+  aiCommandChecks: new WeakMap<Command.Context, Promise<boolean>>(),
+  aiResponseChecks: new WeakMap<Structures.Message, Promise<boolean>>(),
+  blockedMessageReplies: new Collections.BaseCollection<string, number>({expire: BLOCKED_MESSAGE_REPLY_INTERVAL, unref: true}),
+  commandPrefixes: new WeakMap<Command.Context, string>(),
+  notAllowedReactions: new Collections.BaseCollection<string, number>({expire: NOT_ALLOWED_REACTION_INTERVAL, unref: true}),
+  prefixEndedNotices: new Collections.BaseCollection<string, true>({expire: PREFIX_ENDED_NOTICE_INTERVAL, unref: true}),
+  settingsFetchFailedReplies: new Collections.BaseCollection<string, number>({expire: SETTINGS_FETCH_FAILED_REPLY_INTERVAL, unref: true}),
+}));
 
 // the message they replied to. a forward references the message it copies the same way, but forwarding one of our ai
 // responses somewhere isn't talking to the ai (it ran `ai` and got them auto-warned in a channel blocking commands)
