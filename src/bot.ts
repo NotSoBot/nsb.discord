@@ -13,6 +13,7 @@ import {
 } from 'detritus-client/lib/constants';
 
 import ApiEventsClient from './apievents';
+import { registerClusterCalls } from './clustercalls';
 import { NotSoCommandClient } from './commandclient';
 import { COMMAND_EDIT_DURATION, DiscordReactionEmojis } from './constants';
 import { NotSoInteractionClient } from './interactioncommandclient';
@@ -290,6 +291,7 @@ const cluster = new ClusterClient('', {
 (async () => {
   // before anything awaits, an owner `.refresh` reaching us now has to see we're still starting
   setStartupStage('shards');
+  registerClusterCalls(cluster);
   if (cluster.manager) {
     process.title = `C: ${cluster.manager.clusterId}, S:(${cluster.shardStart}-${cluster.shardEnd})`;
   } else {

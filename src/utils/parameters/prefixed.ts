@@ -1,9 +1,10 @@
-import { ClusterClient, Collections, Command, Interaction, Structures } from 'detritus-client';
+import { Collections, Command, Interaction, Structures } from 'detritus-client';
 import { DiscordRegexNames, Permissions } from 'detritus-client/lib/constants';
-import { Markup, regex as discordRegex } from 'detritus-client/lib/utils';
+import { Markup, guildIdToShardId, regex as discordRegex } from 'detritus-client/lib/utils';
 
 import MiniSearch from 'minisearch';
 
+import { ClusterCalls, GuildCounts } from '../../clustercalls';
 import { log } from '../../log';
 import GuildChannelsStore, { GuildChannelsStored } from '../../stores/guildchannels';
 import GuildMetadataStore, { GuildMetadataStored } from '../../stores/guildmetadata';
@@ -399,20 +400,11 @@ export async function guildMetadata(
           }
 
           if (context.manager) {
-            const results = await context.manager.broadcastEval((cluster: ClusterClient, gId: string) => {
-              for (let [shardId, shard] of cluster.shards) {
-                if (shard.guilds.has(gId)) {
-                  const guild = shard.guilds.get(gId) as Structures.Guild;
-                  return {
-                    memberCount: guild.memberCount,
-                    presenceCount: guild.presences.length,
-                    soundboardSoundCount: guild.soundboardSounds.length,
-                    voiceStateCount: guild.voiceStates.length,
-                  };
-                }
-              }
-            }, guildId);
-            const result = results.find((result: any) => result);
+            // The guild belongs to one shard. Keep the REST data if its worker is restarting.
+            const shardId = guildIdToShardId(guildId, context.client.shardCount);
+            const result = await context.manager.callShard<GuildCounts | null>(
+              shardId, ClusterCalls.GUILD_COUNTS, {args: [guildId]},
+            ).catch(() => null);
             if (result) {
               Object.assign(payload, result);
             }

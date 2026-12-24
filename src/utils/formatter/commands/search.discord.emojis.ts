@@ -1,7 +1,8 @@
-import { ClusterClient, Command, Interaction, Structures } from 'detritus-client';
+import { Command, Interaction, Structures } from 'detritus-client';
 import { Colors, MarkupTimestampStyles } from 'detritus-client/lib/constants';
 import { Markup } from 'detritus-client/lib/utils';
 
+import { ClusterCalls } from '../../../clustercalls';
 import { StatusEmojis } from '../../../constants';
 import { getTranslator } from '../../i18n';
 import {
@@ -104,30 +105,13 @@ export async function emojisSearch(value: string, context: Command.Context | Int
     throw new UserError(`${StatusEmojis.WARNING} ${translate('search_discord_emojis.emoji_names_must_be_longer_than_2')}`);
   }
 
-  let chunks: Array<Array<Structures.Emoji>>;
-  if (context.manager) {
-    chunks = await context.manager.broadcastEval((cluster: ClusterClient, name: string, isSnowflake: boolean) => {
-      const emojis: Array<Structures.Emoji> = [];
-      for (let [shardId, shard] of cluster.shards) {
-        if (isSnowflake) {
-          const emoji = shard.emojis.get(null, name);
-          if (emoji) {
-            emojis.push(emoji);
-          }
-        } else {
-          for (let [emojiId, emoji] of shard.emojis) {
-            if (emoji.name && emoji.name.toLowerCase().includes(name)) {
-              emojis.push(emoji);
-            }
-          }
-        }
-      }
-      return emojis;
-    }, value, isSnowflake(value));
-  } else {
-    chunks = [];
+  if (!context.manager) {
+    return [];
   }
-  return chunks.flat().map((raw) => {
+  const entries = await context.manager.broadcastCall<Array<Structures.Emoji>>(ClusterCalls.EMOJIS, {
+    args: [value, isSnowflake(value)],
+  });
+  return entries.flatMap((entry) => entry.ok ? entry.result : []).map((raw) => {
     return new Structures.Emoji(context.client, raw);
   }).sort((x, y) => (y.createdAtUnix as number) - (x.createdAtUnix as number));
 }

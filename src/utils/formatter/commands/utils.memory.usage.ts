@@ -1,6 +1,7 @@
 import { Command, Interaction } from 'detritus-client';
 import { Markup } from 'detritus-client/lib/utils';
 
+import { ClusterCalls } from '../../../clustercalls';
 import { DisplayPayload, displayReply, padCodeBlockFromRows, splitTextByAmount } from '../../../utils';
 
 
@@ -16,40 +17,26 @@ export async function createMessage(
     ['C', 'RSS', 'HeapTotal', 'HeapUsed', 'External', 'Buffers'],
   ];
 
-  let chunks: Array<{[key: string]: number}>;
+  const columns = ['rss', 'heapTotal', 'heapUsed', 'external', 'arrayBuffers'] as const;
+  const total = columns.map(() => 0);
+  const megabytes = (bytes: number) => String(Math.round(bytes / 1024 / 1024));
   if (context.manager) {
     title.unshift(['Cluster:', String(context.manager.clusterId)]);
-    chunks = await context.manager.broadcastEval(() => {
-      return process.memoryUsage();
+  }
+  const entries = context.manager
+    ? await context.manager.broadcastCall<NodeJS.MemoryUsage>(ClusterCalls.MEMORY)
+    : [{clusterId: 0, ok: true as const, result: process.memoryUsage()}];
+  for (const entry of entries) {
+    const values = columns.map((key, index) => {
+      if (!entry.ok) {
+        return '?';
+      }
+      total[index] += entry.result[key];
+      return megabytes(entry.result[key]);
     });
-  } else {
-    chunks = [(<any> process.memoryUsage())];
+    rows.push([String(entry.clusterId), ...values]);
   }
-
-  for (let clusterId in chunks) {
-    const chunk = chunks[clusterId];
-    const row: Array<string> = [clusterId];
-    for (let key in chunk) {
-      const value = chunk[key];
-      row.push(`${Math.round(value / 1024 / 1024)}`);
-    }
-    rows.push(row);
-  }
-
-  const total = chunks.reduce((x: {[key: string]: number}, chunk) => {
-    for (let key in chunk) {
-      const value = chunk[key];
-      x[key] = (x[key] || 0) + value;
-    }
-    return x;
-  }, {});
-  {
-    const row: Array<string> = ['T'];
-    for (let key in total) {
-      row.push(`${Math.round(total[key] / 1024 / 1024)}`);
-    }
-    rows.push(row);
-  }
+  rows.push(['T', ...total.map(megabytes)]);
 
   const paddedRows = padCodeBlockFromRows(rows, {join: '| '});
   const largestRow = paddedRows.reduce((x: number, row: string) => Math.max(x, row.length), 0);

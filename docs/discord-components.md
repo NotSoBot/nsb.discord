@@ -1,8 +1,8 @@
 # Discord reply components
 
-With Detritus 1.0.0-rc.1, overflow menus work, expandable details appear inline, and color modals accept six-digit hex values. Discord chooses the default thumbnail size. Legacy embeds and plain text keep their details and links inline.
+With Detritus 1.0.0-rc.2, expandable details use native collapsibles, color modals open a prefilled picker, and thumbnails carry their requested size. Legacy embeds and plain text keep details and links inline.
 
-Once the new Detritus packages are published, update the bot's dependency and lockfile to use those versions. Run `npm ls detritus-client detritus-client-rest` to check both resolved versions, then `npm test` before deploying. The bot detects native component support at runtime.
+Run `npm ls detritus-client detritus-client-rest detritus-client-socket detritus-utils` to check that all four resolve to RC2, then `npm test`. Upgrade the manager and workers together as described in [cluster calls](cluster-calls.md).
 
 ## What to try
 

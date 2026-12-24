@@ -1,8 +1,9 @@
-import { ClusterClient, Command, Interaction, Structures } from 'detritus-client';
+import { Command, Interaction, Structures } from 'detritus-client';
 import { Colors, MarkupTimestampStyles } from 'detritus-client/lib/constants';
 import { Markup, guildIdToShardId } from 'detritus-client/lib/utils';
 import { Endpoints } from 'detritus-client-rest';
 
+import { ClusterCalls, SharedGuild } from '../../../clustercalls';
 import { getTranslator } from '../../i18n';
 import {
   DisplayPayload,
@@ -39,58 +40,20 @@ export async function getSharedGuilds(value: string, context: Command.Context | 
   const findMemberOrUser = Parameters.memberOrUser();
   const user = await findMemberOrUser(value, context);
 
-  let results: Array<GuildResult>;
-  if (user && !user.bot) {
-    if (context.manager) {
-      const chunks = await context.manager.broadcastEval((cluster: ClusterClient, userId: string) => {
-        return cluster.shards.map((shard) => {
-          return shard.guilds.filter((guild) => guild.members.has(userId)).map((guild) => {
-            // counted instead of sorting every member of every shared server, this runs on each cluster's event loop
-            const member = guild.members.get(userId)!;
-            let joinPosition = 1;
-            for (let [, other] of guild.members) {
-              if (other.joinedAtUnix < member.joinedAtUnix) {
-                joinPosition++;
-              }
-            }
-            return {
-              guild: {
-                description: guild.description,
-                features: guild.features,
-                icon: guild.icon,
-                id: guild.id,
-                member_count: guild.memberCount,
-                name: guild.name,
-                owner_id: guild.ownerId,
-                preferred_locale: guild.preferredLocale,
-                premium_subscription_count: guild.premiumSubscriptionCount,
-                premium_tier: guild.premiumTier,
-                region: guild.region,
-                roles: guild.roles,
-                vanity_url_code: guild.vanityUrlCode,
-              },
-              joinPosition,
-              member,
-              owner: guild.owner,
-            };
-          });
-        }).flat().filter((v) => v);
-      }, user.id);
-      results = chunks.flat().filter((v) => v).sort((x, y) => {
-        return (+x.guild.id) - +(y.guild.id);
-      }).map((result) => {
-        result.guild = new Structures.Guild(context.client, result.guild);
-        result.member = new Structures.Member(context.client, result.member);
-        result.owner = new Structures.User(context.client, result.owner);
-        return result;
-      });
-    } else {
-      // search local cache? shouldnt ever be used tho
-      results = [];
-    }
-  } else {
-    results = [];
+  if (!user || user.bot || !context.manager) {
+    return {results: [], user};
   }
+  const entries = await context.manager.broadcastCall<Array<SharedGuild>>(ClusterCalls.SHARED_GUILDS, {
+    args: [user.id],
+  });
+  const results = entries.flatMap((entry) => entry.ok ? entry.result : []).sort((a, b) => {
+    return a.guild.id.length - b.guild.id.length || a.guild.id.localeCompare(b.guild.id);
+  }).map(({guild, joinPosition, member, owner}) => ({
+    guild: new Structures.Guild(context.client, guild),
+    joinPosition,
+    member: new Structures.Member(context.client, member),
+    owner: new Structures.User(context.client, owner),
+  }));
   return {results, user};
 }
 

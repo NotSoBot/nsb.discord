@@ -1,8 +1,4 @@
-// where this cluster process is in starting up, set by bot.ts as it goes. kept on the process instead of this module
-// (like metrics.ts' counters): an owner `.refresh` reloads this file, and its refresh function reads the key straight
-// off `globalThis` because it's sent to the other clusters as source code. a cluster from before this existed has no
-// key, which counts as ready
-
+// Keep startup state across owner refreshes so a reloaded handler still sees the current stage.
 
 export const CLUSTER_STARTUP_KEY = 'notsobotClusterStartup';
 

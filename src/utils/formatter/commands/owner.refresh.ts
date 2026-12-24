@@ -1,5 +1,6 @@
 import { ClusterClient, Command, Interaction, ShardClient } from 'detritus-client';
 
+import { ClusterCalls } from '../../../clustercalls';
 import { NotSoCommandClient } from '../../../commandclient';
 import { NotSoInteractionClient } from '../../../interactioncommandclient';
 import { buildLib, LIB_DIRECTORY, LibBuildResult, pullSource, PullResult } from '../../../libbuild';
@@ -10,20 +11,11 @@ import { ClusterStartupPhase, ClusterStartupStage } from '../../clusterstartup';
 
 // listeners and stores are always reloaded (a store keeps its cached data, only its methods are swapped). the voice
 // nodes' client only with `refreshVoice`, it hands live sessions over
-async function refreshCommands(
+export async function refreshCommands(
   cluster: ClusterClient,
   refreshVoice: boolean,
-  LIB_PATH: string,
-  extras: Record<string, any>,
-): Promise<Array<number> | RefreshFailure | RefreshSkipped> {
-  // a cluster still starting (or retrying a failed stage) loads its commands from lib itself, swapping things under it
-  // would reset a command client mid-import. the key is utils/clusterstartup.ts' (inline, this function is sent as
-  // source), a cluster from before it has none and counts as ready
-  const startup = (globalThis as any).notsobotClusterStartup;
-  if (startup && startup.phase !== 'ready') {
-    return {clusterId: cluster.clusterId, phase: startup.phase, skipped: true, stage: startup.stage};
-  }
-
+): Promise<Array<number> | RefreshFailure> {
+  const LIB_PATH = LIB_DIRECTORY;
   const LISTENERS_PATH = '/listeners/';
   const STORE_PATH = '/stores/';
 
@@ -71,6 +63,14 @@ async function refreshCommands(
     if (!isListenerOrStore(key)) {
       delete require.cache[key];
     }
+  }
+
+  // The same worker survives a refresh. Pick up new handlers along with the new command code.
+  try {
+    const calls: typeof import('../../../clustercalls') = require('../../../clustercalls');
+    calls.registerClusterCalls(cluster);
+  } catch(error) {
+    errors.push(`cluster calls: ${error.message}`);
   }
 
   // second pass: hot-swap the listener/store methods onto the existing (connected) objects
@@ -148,7 +148,7 @@ async function refreshCommands(
   }
 
   // listener files added since this process started were never loaded, so the hot-swap above skips them: load and
-  // connect them too (everything has to stay inline, this function is sent to the other clusters as source code)
+  // connect them too
   {
     const fs = require('fs');
     const path = require('path');
@@ -243,7 +243,6 @@ async function refreshCommands(
     try {
       await interactionCommandClient.resetCommands();
     } catch(error) {
-      // everything below has to stay inline, this function is sent to the other clusters as source code
       const describe = async (e: any): Promise<string> => {
         if (!e || typeof(e) !== 'object') {
           return String(e);
@@ -362,9 +361,8 @@ export interface CommandArgs {
 
 export const COMMAND_ID = 'owner.refresh';
 
-// every cluster reloads its commands/listeners/stores (and checks its slash commands) in the eval, the default 60s
-// isn't enough on a big refresh
-export const REFRESH_EVAL_TIMEOUT = 5 * 60 * 1000;
+// Reloading every command and syncing with Discord can take longer than the default minute.
+export const REFRESH_CALL_TIMEOUT = 5 * 60 * 1000;
 
 export async function createMessage(
   context: Command.Context | Interaction.InteractionContext,
@@ -397,32 +395,35 @@ export async function createMessage(
   const buildText = pullText + describeBuild(build);
   await displayReply(context, {description: `${buildText}\nrefreshing...`});
 
-  // detritus has no per-call eval timeout, broadcastEval reads `broadcastEvalTimeout` synchronously before its first
-  // await and sends it with the eval (the manager times each cluster by it), so it's only raised for this call
-  const manager = context.manager;
-  const defaultEvalTimeout = manager.broadcastEvalTimeout;
-  manager.broadcastEvalTimeout = REFRESH_EVAL_TIMEOUT;
-  let shardIdsPromise: Promise<Array<any>>;
-  try {
-    shardIdsPromise = manager.broadcastEval(refreshCommands, !!args.voice, LIB_DIRECTORY);
-  } finally {
-    manager.broadcastEvalTimeout = defaultEvalTimeout;
+  const entries = await context.manager.broadcastCall<Array<number> | RefreshSkipped | RefreshFailure>(
+    ClusterCalls.REFRESH, {args: [!!args.voice], timeout: REFRESH_CALL_TIMEOUT},
+  );
+  const skipped: Array<RefreshSkipped> = [];
+  const failures: Array<RefreshFailure> = [];
+  const restarting: Array<number> = [];
+  const errors: Array<string> = [];
+  let refreshed = 0;
+  for (const entry of entries) {
+    if (!entry.ok) {
+      // A replacement loads the new code at startup.
+      if (isRestartingError(entry.error)) {
+        restarting.push(entry.clusterId);
+      } else {
+        log.error(entry.error);
+        errors.push(`Cluster ${entry.clusterId}: ${entry.error.message}`);
+      }
+    } else if (Array.isArray(entry.result)) {
+      refreshed += entry.result.length;
+    } else if ('skipped' in entry.result) {
+      skipped.push(entry.result);
+    } else {
+      failures.push(entry.result);
+    }
   }
-  const shardIds = await shardIdsPromise;
-    /*
-  {
-    redisChannels: Object.values(RedisChannels),
-  });
-  */
-
-  // clusters still starting weren't touched, they pick up lib's commands on their own. listeners/stores they already
-  // loaded stay as they were until a refresh after they're ready
-  const skipped = shardIds.filter((x: any) => x && !Array.isArray(x) && !(x instanceof Error) && x.skipped) as Array<RefreshSkipped>;
   const skippedText = (skipped.length) ? `not ready, skipped: ${skipped.slice(0, 20).map((x) => {
     return `cluster ${x.clusterId} (${x.phase}${(x.stage) ? ` at ${x.stage}` : ''})`;
   }).join(', ')}${(20 < skipped.length) ? ', ...' : ''}` : '';
 
-  const failures = shardIds.filter((x: any) => x && !Array.isArray(x) && !(x instanceof Error) && x.dump) as Array<RefreshFailure>;
   if (failures.length) {
     const badStrings = failures.flatMap((x) => x.dump.badStrings || []);
     // every cluster compares against the same remote commands, one plan is enough
@@ -430,6 +431,7 @@ export async function createMessage(
     const changed: Array<string> = (plan) ? [...plan.create, ...plan.edit.map((x: {name: string}) => x.name)] : [];
     const description = [
       buildText,
+      ...errors,
       ...failures.map((x) => `Error: ${x.error}`),
       ...badStrings.slice(0, 5).map((x: string) => `bad text: \`${x.slice(0, 200)}\``),
       ...((changed.length) ? [`changed: ${changed.slice(0, 20).map((name) => `/${name}`).join(', ')}`] : []),
@@ -441,30 +443,10 @@ export async function createMessage(
     });
   }
 
-  // a cluster the manager was restarting meanwhile (SIGUSR2 respawnAll, or one that took too long to ready) died under
-  // the eval or had no process yet. it comes back on the code in lib anyway, so it isn't a refresh failure. the results
-  // are in the manager's cluster order, so the index is the cluster id
-  const restarting: Array<number> = [];
-  let error: any = null;
-  shardIds.forEach((result: any, clusterId: number) => {
-    if (!(result instanceof Error)) {
-      return;
-    }
-    if (isRestartingError(result)) {
-      restarting.push(clusterId);
-    } else if (!error) {
-      error = result;
-    }
-  });
-  if (error) {
-    if (error.errors) {
-      return displayReply(context, {description: `${error.message} (${JSON.stringify(error.errors)})`});
-    }
-    log.error(error);
-    return displayReply(context, {description: `Error: ${error.message}`});
+  if (errors.length) {
+    return displayReply(context, {description: [buildText, ...errors, skippedText].filter(Boolean).join('\n').slice(0, 4000)});
   }
 
-  const refreshed = shardIds.filter((x: any) => Array.isArray(x)).flat().length;
   const description = [buildText, `ok, refreshed commands on ${refreshed} shards.`];
   if (restarting.length) {
     const clusters = restarting.slice(0, 20).join(', ') + ((20 < restarting.length) ? ', ...' : '');
@@ -540,8 +522,9 @@ function displayBuildFailure(
 }
 
 
-// detritus' messages for a cluster process that died while the eval waited on it, or that had none to eval on
-const RESTARTING_ERRORS = ['Process has closed with', 'Cannot eval without a child', 'Process was killed'];
+const RESTARTING_ERRORS = [
+  'Process has closed with', 'Cannot call without a child', 'Process was killed', 'Cluster Child IPC disconnected',
+];
 
 function isRestartingError(error: Error): boolean {
   return RESTARTING_ERRORS.some((text) => (error.message || '').startsWith(text));

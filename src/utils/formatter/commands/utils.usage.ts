@@ -3,9 +3,10 @@ import * as os from 'os';
 import { Command, Interaction } from 'detritus-client';
 import { Markup } from 'detritus-client/lib/utils';
 
+import type { ClusterInformation } from '../../../clustercalls';
 import { displayReply, padCodeBlockFromRows } from '../../../utils';
 
-import { ClusterInformation, getClusterInformation } from './utils.shards';
+import { getClusterInformation } from './utils.shards';
 
 
 export const COMMAND_ID = 'bot.usage';
@@ -15,7 +16,8 @@ export async function createMessage(
 ) {
   const rows: Array<Array<string>> = [];
   if (context.manager) {
-    const results = await getClusterInformation(context);
+    const entries = await getClusterInformation(context);
+    const results = entries.flatMap((entry) => entry.ok ? [entry.result] : []);
     const info = results.reduce((x: ClusterInformation, information) => {
       for (let key in information) {
         const value = (information as any)[key];
