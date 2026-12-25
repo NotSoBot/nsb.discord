@@ -340,6 +340,9 @@ export async function createMessage(
   const runAutomatic = async (): Promise<Array<AutomaticAction>> => {
     const done: Array<AutomaticAction> = [];
     const audit = await getGuildTranslator(context);
+    if (undone) {
+      return done;
+    }
     for (let action of automatic) {
       if (action.missing || undone) {
         continue;
@@ -802,6 +805,7 @@ function createActionComponents(
     return null;
   };
   if (!getPruneRefusal(context.member)) {
+    let pruning = false;
     const pruneModal = (): InteractionModal => {
       const label = translate('moderation_warn.prune');
       const title = (members.length === 1) ? `${label}: ${members[0].username}` : label;
@@ -827,15 +831,20 @@ function createActionComponents(
           if (refusal) {
             return refuse(modalContext, translator, refusal);
           }
-          // a mute/kick/ban from the same warning went through first
-          if (done) {
+          // a mute/kick/ban from the same warning went through first, or another prune submit is already running
+          if (done || pruning) {
             return modalContext.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
           }
-          // walking back through the channel can take longer than discord waits for a response
-          await modalContext.respond(InteractionCallbackTypes.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE);
-          // the modal was the confirmation, it only asks again when the search stopped before finding them all. Our responses
-          // to their commands go along with their messages, so there can be more than `amount`
-          return ModerationPrune.createMessage(context, {amount, from: members, since}, {replyTo: modalContext, skipConfirmationUpTo: Infinity});
+          pruning = true;
+          try {
+            // walking back through the channel can take longer than discord waits for a response
+            await modalContext.respond(InteractionCallbackTypes.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE);
+            // the modal was the confirmation, it only asks again when the search stopped before finding them all. Our responses
+            // to their commands go along with their messages, so there can be more than `amount`
+            return await ModerationPrune.createMessage(context, {amount, from: members, since}, {replyTo: modalContext, skipConfirmationUpTo: Infinity});
+          } finally {
+            pruning = false;
+          }
         },
         onError: (modalContext: InteractionModalContext, args: InteractionModalArgs, error: any) => {
           return displayReply(context, {description: `${StatusEmojis.WARNING} ${ModerationMute.formatError(error)}`}, {replyTo: modalContext});

@@ -103,6 +103,7 @@ class GracePrompt {
   add(userId: string): Promise<GraceOutcome> {
     return new Promise((resolve) => {
       const timeout = setTimeout(() => this.finish(userId, {kind: 'expired'}), DECOY_GRACE_TIME);
+      timeout.unref();
       this.entries.set(userId, {deadline: Date.now() + DECOY_GRACE_TIME, resolve, timeout});
       if (this.message) {
         this.render();
@@ -174,14 +175,17 @@ class GracePrompt {
       style: MessageComponentButtonStyles.SECONDARY,
       run: (ctx: ComponentContext) => this.onHelp(ctx),
     });
-    const payload = {
-      allowedMentions: {parse: [], repliedUser: true, users: Array.from(this.entries.keys())},
-      components,
-      content: this.content(),
-      messageReference: {channelId: this.channelId, failIfNotExists: false, guildId: this.context.guildId, messageId: this.replyToId},
-    };
     let lastError: any;
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (this.closed || !this.entries.size) {
+        return null;
+      }
+      const payload = {
+        allowedMentions: {parse: [], repliedUser: true, users: Array.from(this.entries.keys())},
+        components,
+        content: this.content(),
+        messageReference: {channelId: this.channelId, failIfNotExists: false, guildId: this.context.guildId, messageId: this.replyToId},
+      };
       try {
         return await this.context.rest.createMessage(this.channelId, payload);
       } catch(error: any) {
@@ -476,6 +480,9 @@ class DecoyListener extends Listener {
 
     // a minute to press "I'm not a bot", only asked when there's a removal to get out of
     const grace = await this.waitForPerson(context, message);
+    if (!this.connected) {
+      return;
+    }
     if (grace.kind === 'kept') {
       await this.deleteMessage(message);
       await this.deletePending(context, pending);
@@ -768,14 +775,16 @@ class DecoyListener extends Listener {
       const guildId = decoy.guild_id;
       const deletedId = decoy.notice_message_id;
       if (!this.repostChecks.has(guildId)) {
-        this.repostChecks.set(guildId, setTimeout(() => {
+        const timer = setTimeout(() => {
           this.repostChecks.delete(guildId);
           // still pointing at the deleted one (nobody posted a new notice meanwhile)
           const current = DecoyStore.get(guildId);
           if (current && deletedId && current.notice_message_id === deletedId) {
             this.onNoticeDelete(shard, current).catch((error) => log.error(`Decoy notice repost failed for ${guildId}`, error));
           }
-        }, NOTICE_REPOST_COOLDOWN));
+        }, NOTICE_REPOST_COOLDOWN);
+        timer.unref();
+        this.repostChecks.set(guildId, timer);
       }
       return;
     }

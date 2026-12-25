@@ -6,7 +6,7 @@ import { editUserSettings, fetchPremiumCredits, mediaACreateSFX } from '../../..
 import { RestResponsesRaw } from '../../../api/types';
 import { DiscordEmojis, StatusEmojis } from '../../../constants';
 import UserSettingsStore from '../../../stores/usersettings';
-import { DefaultParameters, displayReply, mediaReply } from '../../../utils';
+import { DefaultParameters, displayReply, isCommandRunCancelled, mediaReply } from '../../../utils';
 import { Confirmer } from '../../confirmer';
 import { getTranslator } from '../../i18n';
 
@@ -115,12 +115,15 @@ export async function runWithAudioPlatform(
     label: translate('audio_gen.use_elevenlabs'),
     style: MessageComponentButtonStyles.PRIMARY,
     run: async (ctx: ComponentContext) => {
-      if (ctx.userId !== context.userId) {
+      if (ctx.userId !== context.userId || isCommandRunCancelled(context)) {
         return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
       }
       return confirmer.run(ctx, async () => {
         await displayReply(context, {description: `${translate('audio_gen.generating_elevenlabs')} ${DiscordEmojis.TYPING}`}, {replyTo: ctx});
         await editUserSettings(context, context.userId, {mlAudioElevenlabs: true}).catch(() => null);
+        if (isCommandRunCancelled(context)) {
+          return;
+        }
         return options.runGenerate(SFXPlatforms.ELEVENLABS, ctx);
       });
     },
@@ -130,12 +133,15 @@ export async function runWithAudioPlatform(
     label: translate('audio_gen.keep_stable_audio'),
     style: MessageComponentButtonStyles.SECONDARY,
     run: async (ctx: ComponentContext) => {
-      if (ctx.userId !== context.userId) {
+      if (ctx.userId !== context.userId || isCommandRunCancelled(context)) {
         return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
       }
       return confirmer.run(ctx, async () => {
         await displayReply(context, {description: `${translate('audio_gen.generating_stable')} ${DiscordEmojis.TYPING}`}, {replyTo: ctx});
         await editUserSettings(context, context.userId, {mlAudioElevenlabs: false}).catch(() => null);
+        if (isCommandRunCancelled(context)) {
+          return;
+        }
         return options.runGenerate(SFXPlatforms.STABLE_AUDIO, ctx);
       });
     },

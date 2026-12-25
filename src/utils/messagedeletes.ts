@@ -50,7 +50,7 @@ interface MessageDeletesState {
 // kept on the process, so a `.refresh` (it reloads this module) doesn't lose the queues still draining
 const state: MessageDeletesState = (globalThis as any).notsobotMessageDeletesState = (globalThis as any).notsobotMessageDeletesState || {
   channels: new Map(),
-  gone: new Collections.BaseCollection<string, true>({expire: GONE_DURATION}),
+  gone: new Collections.BaseCollection<string, true>({expire: GONE_DURATION, unref: true}),
 };
 
 

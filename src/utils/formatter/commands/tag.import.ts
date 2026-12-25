@@ -98,7 +98,7 @@ export async function createMessage(
       try {
         // drop the button, the result stays
         components.clear();
-        await displayReply(context, {components, description: createResultText(translator, result)});
+        await displayReply(context, {description: createResultText(translator, result)});
       } catch(e) {
 
       }
@@ -118,13 +118,12 @@ export async function createMessage(
         components.clear();
         const overwriteResult = await postTagsImport(context, {...importOptions, overwrite: overwritable});
         return displayReply(context, {
-          components,
           description: [
             createResultText(translator, result),
             '',
             createResultText(translator, overwriteResult),
           ].join('\n'),
-        });
+        }, {replyTo: ctx});
       });
     },
   });

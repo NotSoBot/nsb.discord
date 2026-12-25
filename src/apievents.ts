@@ -292,7 +292,7 @@ export class ApiEventsSpewer extends EventSpewer {
 
   onSessionReady(): void {
     this.setPhase('ready');
-    markApiReachable();
+    markApiReachable(true);
     this.sessionTimeout.stop();
     this.missedEvents = false;
     this.readySince = performance.now();

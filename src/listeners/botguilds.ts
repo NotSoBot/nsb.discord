@@ -28,14 +28,19 @@ class BotGuildsListener extends Listener {
   fullSyncInterval = new Timers.Interval();
   // guildId -> latest known state; the last event for a guild wins, so a batch never contradicts itself
   pending = new Map<string, {memberCount?: number, present: boolean, pruned?: boolean, shardId: number}>();
+  syncingShards = new Set<number>();
   flushing = false;
 
   async syncShard(cluster: ClusterClient, shard: ShardClient): Promise<void> {
     for (let attempt = 0; attempt <= FULL_SYNC_RETRY_DELAYS.length; attempt++) {
+      if (!this.connected) {
+        return;
+      }
       // read again each try: the changes flushed meanwhile (joins, leaves, prunes) were undone by a retry of the list
       // from READY until the next full sync
-      const guildIds = Array.from(shard.guilds.keys());
+      this.syncingShards.add(shard.shardId);
       try {
+        const guildIds = Array.from(shard.guilds.keys());
         await putInfoDiscordGuilds({client: shard}, {
           guildIds,
           shardCount: cluster.shardCount,
@@ -43,16 +48,21 @@ class BotGuildsListener extends Listener {
         });
         return;
       } catch(error) {
-        if (attempt === FULL_SYNC_RETRY_DELAYS.length) {
+        if (attempt === FULL_SYNC_RETRY_DELAYS.length || !this.connected) {
           return;
         }
         await Timers.sleep(FULL_SYNC_RETRY_DELAYS[attempt]);
+      } finally {
+        this.syncingShards.delete(shard.shardId);
       }
     }
   }
 
   async syncReadyShards(cluster: ClusterClient): Promise<void> {
     for (let [shardId, shard] of cluster.shards) {
+      if (!this.connected) {
+        return;
+      }
       if (shard.gateway.state === 'READY') {
         await this.syncShard(cluster, shard);
       }
@@ -61,13 +71,22 @@ class BotGuildsListener extends Listener {
 
   async flushChanges(cluster: ClusterClient): Promise<void> {
     const shard = cluster.shards.first();
-    if (this.flushing || !this.pending.size || !shard) {
+    if (!this.connected || this.flushing || !this.pending.size || !shard) {
+      return;
+    }
+
+    const batch = new Map<string, {memberCount?: number, present: boolean, pruned?: boolean, shardId: number}>();
+    for (let [guildId, state] of this.pending) {
+      if (!this.syncingShards.has(state.shardId)) {
+        batch.set(guildId, state);
+        this.pending.delete(guildId);
+      }
+    }
+    if (!batch.size) {
       return;
     }
 
     this.flushing = true;
-    const batch = this.pending;
-    this.pending = new Map();
 
     const added: Array<{guildId: string, memberCount?: number, shardId: number}> = [];
     const removed: Array<string> = [];
@@ -136,6 +155,7 @@ class BotGuildsListener extends Listener {
   stop(cluster: ClusterClient | ShardClient) {
     this.changesInterval.stop();
     this.fullSyncInterval.stop();
+    this.syncingShards.clear();
     super.stop(cluster);
   }
 }

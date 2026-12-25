@@ -16,11 +16,16 @@ export class Store<K, V> extends Collections.BaseCollection<K, V> {
     if (this.connected) {
       this.stop(cluster);
     }
-    const subscriptions = this.create(cluster, ApiEventsClient);
-    for (let subscription of subscriptions) {
-      this.subscriptions.push(subscription);
-    }
     this.connected = true;
+    try {
+      const subscriptions = this.create(cluster, ApiEventsClient);
+      for (let subscription of subscriptions) {
+        this.subscriptions.push(subscription);
+      }
+    } catch(error) {
+      this.connected = false;
+      throw error;
+    }
   }
 
   create(cluster: ClusterClient | ShardClient, apiEvents: ApiEventsSpewer): Array<EventSubscription> {

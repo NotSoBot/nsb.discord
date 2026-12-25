@@ -309,6 +309,8 @@ export const Api = Object.freeze({
     '/media/av/manipulation/audio/normalize',
   MEDIA_AV_MANIPULATION_AUDIO_PAULSTRETCH:
     '/media/av/manipulation/audio/paulstretch',
+  MEDIA_AV_MANIPULATION_AUDIO_PHASER:
+    '/media/av/manipulation/audio/phaser',
   MEDIA_AV_MANIPULATION_AUDIO_PING_PONG:
     '/media/av/manipulation/audio/pingpong',
   MEDIA_AV_MANIPULATION_AUDIO_PITCH:

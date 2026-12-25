@@ -8,6 +8,7 @@ import { RestResponsesRaw } from '../../../api/types';
 import { StatusEmojis } from '../../../constants';
 import { log } from '../../../log';
 import { displayReply, formatTime } from '../../../utils';
+import { isCommandRunCancelled } from '../../../utils/tools';
 import { memberOrUser } from '../../parameters';
 import VoiceNode, { ListenEndReason, VoiceListenError } from '../../../voicenode';
 import { Languages, getTranslator, getTranslatorForLanguage, languageFromLocale } from '../../i18n';
@@ -246,6 +247,9 @@ export async function createMessage(context: Command.Context | Interaction.Inter
     } else {
       description = translate('music_listen.not_found', {duration: formatTime(LISTEN_DURATION)});
     }
+    if (isCommandRunCancelled(context)) {
+      return;
+    }
     try {
       await displayReply(context, {description, note: (heard && ended !== 'stopped') ? translate('music_listen.noise_tip') : null});
     } catch(error) {
@@ -255,6 +259,13 @@ export async function createMessage(context: Command.Context | Interaction.Inter
 
   const identify = async () => {
     if (identifying || found || !waiting) {
+      return;
+    }
+    if (isCommandRunCancelled(context)) {
+      found = true;
+      setCooldown(userId, Date.now() + LISTEN_COOLDOWN);
+      components.clear();
+      VoiceNode.stopListening(guildId);
       return;
     }
     identifying = true;
@@ -328,6 +339,15 @@ export async function createMessage(context: Command.Context | Interaction.Inter
   try {
     await VoiceNode.listen(context.client, guildId, channel.id, targetId, LISTEN_DURATION, {
       onAudio: (audio, heardSoFar) => {
+        if (isCommandRunCancelled(context)) {
+          if (!found) {
+            found = true;
+            setCooldown(userId, Date.now() + LISTEN_COOLDOWN);
+            components.clear();
+            VoiceNode.stopListening(guildId);
+          }
+          return;
+        }
         heard = heardSoFar;
         waiting = audio;
         identify().catch((error) => log.warn(`music listen ${guildId}`, error));

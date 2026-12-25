@@ -114,7 +114,7 @@ class GuildLoggingListener extends Listener {
   storage = new Collections.BaseCollection<string, GuildLogStorage>();
   // a dead webhook's logger is removed once: every payload of a round fails on it at the same time, and the rounds after
   // keep failing until the settings update reaches the store (each sent its own delete, all but one failing)
-  removingLoggers = new Collections.BaseCollection<string, Promise<unknown>>({expire: 60 * 1000});
+  removingLoggers = new Collections.BaseCollection<string, Promise<unknown>>({expire: 60 * 1000, unref: true});
 
   async add(guildId: string, type: GuildLoggerTypes, shard: ShardClient, event: GuildLoggingEventItem): Promise<void> {
     await Timers.sleep(250); // add a slight delay for the audit log to be populated
@@ -204,6 +204,7 @@ class GuildLoggingListener extends Listener {
       storage.flushRound = round;
       storage.flushing = true;
       round.deadline.start(FLUSH_DEADLINE, () => this.abandonFlush(guildId, storage, round));
+      round.deadline.unref();
       try {
         await this.flush(guildId, storage, round);
       } finally {
@@ -215,6 +216,7 @@ class GuildLoggingListener extends Listener {
         }
       }
     });
+    timeout.unref();
   }
 
   abandonFlush(guildId: string, storage: GuildLogStorage, round: GuildLogFlushRound): void {

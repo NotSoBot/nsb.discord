@@ -137,9 +137,9 @@ class TagCustomCommandStore {
     communityId: string,
     discordGuildId?: null | string,
   ): Promise<TagCustomCommandStored | null> {
-    if (this.communityPromises.has(communityId)) {
-      const { promise } = this.communityPromises.get(communityId)!;
-      return await promise;
+    const existing = this.communityPromises.get(communityId);
+    if (existing) {
+      return existing.timeout.hasStarted ? await existing.promise : (this.communityCommands.get(communityId) || null);
     }
     if (this.communityCommands.has(communityId)) {
       return this.communityCommands.get(communityId)!;
@@ -166,9 +166,9 @@ class TagCustomCommandStore {
     context: Command.Context | Interaction.InteractionContext | Interaction.InteractionAutoCompleteContext,
     userId: string,
   ): Promise<TagCustomCommandStored | null> {
-    if (this.userPromises.has(userId)) {
-      const { promise } = this.userPromises.get(userId)!;
-      return await promise;
+    const existing = this.userPromises.get(userId);
+    if (existing) {
+      return existing.timeout.hasStarted ? await existing.promise : (this.userCommands.get(userId) || null);
     }
     if (this.userCommands.has(userId)) {
       return this.userCommands.get(userId)!;
@@ -203,7 +203,7 @@ class TagCustomCommandStore {
   ): Promise<TagCustomCommandStored | null> {
     const existing = promises.get(payloadId);
     if (existing) {
-      return existing.promise;
+      return existing.timeout.hasStarted ? existing.promise : Promise.resolve(store.get(payloadId) || null);
     }
 
     const timeout = new Timers.Timeout();
@@ -217,8 +217,7 @@ class TagCustomCommandStore {
     const version = fetches.start(payloadId);
     item.promise = new Promise(async (resolve) => {
       timeout.start(5000, () => {
-        removeOwn();
-        resolve(null);
+        resolve(store.get(payloadId) || null);
       });
 
       let ended = false;
@@ -242,9 +241,10 @@ class TagCustomCommandStore {
           fetches.end(payloadId, version);
         }
         resolve(null);
+      } finally {
+        timeout.stop();
+        removeOwn();
       }
-      timeout.stop();
-      removeOwn();
     });
     promises.set(payloadId, item);
     return item.promise;

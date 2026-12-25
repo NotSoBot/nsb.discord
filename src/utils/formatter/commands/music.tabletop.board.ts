@@ -14,6 +14,7 @@ import { RestResponsesRaw } from '../../../api/types';
 import UserStore from '../../../stores/users';
 import { MessageComponentCustomIds, StatusEmojis } from '../../../constants';
 import { DisplayPayload, displayDetails, displayReply, renderEphemeralDisplay } from '../../../utils';
+import { retainProcessState } from '../../statemachine';
 import VoiceNode from '../../../voicenode';
 import { getCachedTranslator, getTranslator } from '../../i18n';
 
@@ -22,6 +23,64 @@ import { canManageMusic } from './music.shared';
 
 
 export type TabletopBoardPage = 'quick' | 'pinned' | 'more' | 'server';
+
+const BOARD_PAGE_TTL = 30 * 60 * 1000;
+const boardPages = retainProcessState('notsobot.ts:music.tabletop.board:pages', () => new Map<string, {page: TabletopBoardPage, seenAt: number}>());
+const boardRevisions = retainProcessState('notsobot.ts:music.tabletop.board:revisions', () => new Map<string, {rev: number, seenAt: number}>());
+
+function nextBoardRevision(messageId: string | undefined): number {
+  if (!messageId) {
+    return 0;
+  }
+  const now = Date.now();
+  if (boardRevisions.size > 500) {
+    for (const [id, entry] of boardRevisions) {
+      if (now - entry.seenAt > BOARD_PAGE_TTL) {
+        boardRevisions.delete(id);
+      }
+    }
+  }
+  const rev = (boardRevisions.get(messageId)?.rev || 0) + 1;
+  boardRevisions.set(messageId, {rev, seenAt: now});
+  return rev;
+}
+
+function isLatestBoardRevision(messageId: string | undefined, rev: number): boolean {
+  if (!messageId || !rev) {
+    return true;
+  }
+  return boardRevisions.get(messageId)?.rev === rev;
+}
+
+function rememberBoardPage(messageId: string | undefined, page: TabletopBoardPage): void {
+  if (!messageId) {
+    return;
+  }
+  const now = Date.now();
+  if (boardPages.size > 500) {
+    for (const [id, entry] of boardPages) {
+      if (now - entry.seenAt > BOARD_PAGE_TTL) {
+        boardPages.delete(id);
+      }
+    }
+  }
+  boardPages.set(messageId, {page, seenAt: now});
+}
+
+function getLatestBoardPage(messageId: string | undefined, fallback: TabletopBoardPage): TabletopBoardPage {
+  if (!messageId) {
+    return fallback;
+  }
+  const entry = boardPages.get(messageId);
+  if (!entry) {
+    return fallback;
+  }
+  if (Date.now() - entry.seenAt > BOARD_PAGE_TTL) {
+    boardPages.delete(messageId);
+    return fallback;
+  }
+  return entry.page;
+}
 
 const PAGE_ORDER: ReadonlyArray<TabletopBoardPage> = ['quick', 'pinned', 'more', 'server'];
 
@@ -370,12 +429,24 @@ export async function onTabletopBoardComponent(context: ComponentContext) {
 
   const [ , action, pageRaw, ...rest ] = context.customId.split('.');
   const page = parseBoardPage(pageRaw);
+  const messageId = context.interaction.message?.id;
 
   if (action === 'page' || action === 'refresh') {
+    const rev = nextBoardRevision(messageId);
+    if (action === 'page') {
+      rememberBoardPage(messageId, page);
+    }
     await context.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
     const board = await fetchGuildTabletopBoard(context, guildId);
-    const display = renderTabletopBoard(board, page);
+    if (!isLatestBoardRevision(messageId, rev)) {
+      return;
+    }
+    const activePage = (action === 'page') ? page : getLatestBoardPage(messageId, page);
+    const display = renderTabletopBoard(board, activePage);
     const invokerId = (context.interaction.message) ? await findCommandInvokerId(context, context.interaction.message) : null;
+    if (!isLatestBoardRevision(messageId, rev)) {
+      return;
+    }
     return displayReply(context, display, {invokerId: invokerId || undefined});
   }
 
@@ -463,15 +534,19 @@ export async function onTabletopBoardComponent(context: ComponentContext) {
         source: sourceRaw,
         userId: actor.id,
       });
+      const rev = nextBoardRevision(messageId);
       const activeScene = updated.scenes.find((s) => s.id === updated.active_scene_id);
       const display = renderTabletopBoard(
         updated,
-        page,
+        getLatestBoardPage(messageId, page),
         activeScene
           ? `🎭 Loaded ${activeScene.emoji ? `${activeScene.emoji} ` : ''}**${Markup.escape.all(activeScene.name)}** · <@${context.userId}>`
           : undefined,
       );
       const invokerId = (context.interaction.message) ? await findCommandInvokerId(context, context.interaction.message) : null;
+      if (!isLatestBoardRevision(messageId, rev)) {
+        return;
+      }
       return displayReply(context, display, {invokerId: invokerId || undefined});
     } else {
       return;
@@ -480,8 +555,15 @@ export async function onTabletopBoardComponent(context: ComponentContext) {
     return followUpEphemeral(formatActionError(error));
   }
 
+  const rev = nextBoardRevision(messageId);
   const board = await fetchGuildTabletopBoard(context, guildId);
-  const display = renderTabletopBoard(board, page, statusLine);
+  if (!isLatestBoardRevision(messageId, rev)) {
+    return;
+  }
+  const display = renderTabletopBoard(board, getLatestBoardPage(messageId, page), statusLine);
   const invokerId = (context.interaction.message) ? await findCommandInvokerId(context, context.interaction.message) : null;
+  if (!isLatestBoardRevision(messageId, rev)) {
+    return;
+  }
   return displayReply(context, display, {invokerId: invokerId || undefined});
 }

@@ -143,6 +143,14 @@ class DecoyStore extends Store<string, RestResponsesRaw.GuildDecoy> {
     this.load().catch((error) => log.error('Failed to load decoys', error));
     return subscriptions;
   }
+
+  stop(cluster: ClusterClient | any) {
+    if (this.retryTimeout) {
+      clearTimeout(this.retryTimeout);
+      this.retryTimeout = null;
+    }
+    super.stop(cluster);
+  }
 }
 
 export default new DecoyStore();

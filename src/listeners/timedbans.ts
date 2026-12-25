@@ -61,6 +61,9 @@ class TimedBanScheduler extends Listener {
   // unbanned but its delete failed (an api blip): the next catch up only retries the delete. it unbanned again, lifting
   // a ban made by hand since (Discord's own ban, another bot). Lost on a restart, the api would have to keep it for that
   lifted = new Collections.BaseCollection<string, true>({expire: 24 * 60 * 60 * 1000});
+  private generation = 0;
+  private scanChain: Promise<void> = Promise.resolve();
+  private startupOrResyncActive = false;
 
   // the api's gateway only sends timed ban events to shard 0's cluster (`EVENT_ROUTE_HOME` in its utilities/tools/redis.py),
   // moving this off cluster 0 means changing that route too
@@ -379,19 +382,20 @@ class TimedBanScheduler extends Listener {
     subscriptions.push(apiEvents.subscribe(RedisChannels.TIMED_BAN_DELETE, (payload) => {
       this.removeTimedBan(payload.id);
     }));
+    const gen = ++this.generation;
     subscriptions.push(apiEvents.subscribe(ApiEventsSpewerEvents.RESYNC, () => {
       // missed deletes would leave stale timers around, start over from the api (fetching before dropping anything)
-      this.resync(cluster).catch((error) => log.error('Failed to resync timed bans', error));
+      this.resync(cluster, gen).catch((error) => log.error('Failed to resync timed bans', error));
     }));
 
-    this.catchUp(cluster).catch((error) => log.error('Failed to scan for timed bans on startup', error));
+    this.enqueueScan(gen, () => this.catchUp(cluster), true).catch((error) => log.error('Failed to scan for timed bans on startup', error));
     this.interval.start(this.intervalTime, async () => {
-      if (this.scanning) {
+      if (this.scanning || this.startupOrResyncActive || gen !== this.generation) {
         return;
       }
       this.scanning = true;
       try {
-        await this.scanForTimedBans(cluster);
+        await this.enqueueScan(gen, () => this.scanForTimedBans(cluster));
       } catch(error) {
         log.error('Failed to scan for timed bans', error);
       } finally {
@@ -399,12 +403,12 @@ class TimedBanScheduler extends Listener {
       }
     });
     this.catchUpInterval.start(this.catchUpIntervalTime, async () => {
-      if (this.catchingUp) {
+      if (this.catchingUp || this.startupOrResyncActive || gen !== this.generation) {
         return;
       }
       this.catchingUp = true;
       try {
-        await this.catchUp(cluster);
+        await this.enqueueScan(gen, () => this.catchUp(cluster));
       } catch(error) {
         log.error('Failed to catch up on timed bans', error);
       } finally {
@@ -415,29 +419,56 @@ class TimedBanScheduler extends Listener {
     return subscriptions;
   }
 
-  async resync(cluster: ClusterClient): Promise<void> {
-    const shard = cluster.shards.first();
-    if (!shard) {
-      return;
-    }
-    // only timers that were there before the fetch can be stale, a TIMED_BAN_CREATE while it waits is newer than what
-    // it read (dropping those left a new timed ban without a timer until the next catch up)
-    const scheduled = new Map<string, TimedBanItem>(this.timedBans.entries());
-    const now = Date.now();
-    const timedBans = await this.fetchTimedBans(shard, now - 2000, now + this.intervalTime + this.scanMargin);
-    for (let [timedBanId, item] of scheduled) {
-      if (this.timedBans.get(timedBanId) === item && !timedBans.has(timedBanId)) {
-        this.removeTimedBan(timedBanId);
+  private enqueueScan(gen: number, fn: () => Promise<void>, exclusive: boolean = false): Promise<void> {
+    const run = async () => {
+      if (gen !== this.generation) {
+        return;
       }
-    }
-    for (let [timedBanId, timedBan] of timedBans) {
-      this.insertTimedBan(cluster, timedBan);
-    }
-    await this.scanForOverdue(cluster, now - 2000);
+      if (exclusive) {
+        this.startupOrResyncActive = true;
+      }
+      try {
+        await fn();
+      } finally {
+        if (exclusive) {
+          this.startupOrResyncActive = false;
+        }
+      }
+    };
+    const next = this.scanChain.then(run, run);
+    this.scanChain = next.catch(() => {});
+    return next;
+  }
+
+  async resync(cluster: ClusterClient, gen: number = this.generation): Promise<void> {
+    return this.enqueueScan(gen, async () => {
+      const shard = cluster.shards.first();
+      if (!shard || gen !== this.generation) {
+        return;
+      }
+      // only timers that were there before the fetch can be stale, a TIMED_BAN_CREATE while it waits is newer than what
+      // it read (dropping those left a new timed ban without a timer until the next catch up)
+      const scheduled = new Map<string, TimedBanItem>(this.timedBans.entries());
+      const now = Date.now();
+      const timedBans = await this.fetchTimedBans(shard, now - 2000, now + this.intervalTime + this.scanMargin);
+      if (gen !== this.generation) {
+        return;
+      }
+      for (let [timedBanId, item] of scheduled) {
+        if (this.timedBans.get(timedBanId) === item && !timedBans.has(timedBanId)) {
+          this.removeTimedBan(timedBanId);
+        }
+      }
+      for (let [timedBanId, timedBan] of timedBans) {
+        this.insertTimedBan(cluster, timedBan);
+      }
+      await this.scanForOverdue(cluster, now - 2000);
+    }, true);
   }
 
   stop(cluster: ClusterClient | ShardClient) {
     super.stop(cluster);
+    this.generation++;
     this.interval.stop();
     this.catchUpInterval.stop();
     for (let [timedBanId, item] of this.timedBans) {

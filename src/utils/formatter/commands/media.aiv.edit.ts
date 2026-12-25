@@ -165,6 +165,9 @@ export async function createMessage(context: Interaction.InteractionContext, arg
       return respondEphemeral(ctx, translate('media_edit_pick.timed_out')).catch(() => {});
     }
     if (state !== 'idle' || ctx.userId !== context.userId || !text) {
+      if (state === 'running' && ctx instanceof InteractionModalContext && ctx.userId === context.userId && text) {
+        return respondEphemeral(ctx, 'Another edit is still running. Wait for it to finish and try again.').catch(() => {});
+      }
       return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE).catch(() => {});
     }
 

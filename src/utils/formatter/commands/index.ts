@@ -109,6 +109,7 @@ import * as MediaAVManipulationAudioVocoderChord from './media.av.manipulation.a
 import * as MediaAVManipulationAudioVocoderMelody from './media.av.manipulation.audio.vocoder.melody';
 import * as MediaAVManipulationAudioNormalize from './media.av.manipulation.audio.normalize';
 import * as MediaAVManipulationAudioPaulstretch from './media.av.manipulation.audio.paulstretch';
+import * as MediaAVManipulationAudioPhaser from './media.av.manipulation.audio.phaser';
 import * as MediaAVManipulationAudioPingPong from './media.av.manipulation.audio.pingpong';
 import * as MediaAVManipulationAudioPitch from './media.av.manipulation.audio.pitch';
 import * as MediaAVManipulationAudioReverb from './media.av.manipulation.audio.reverb';
@@ -1008,6 +1009,7 @@ export {
   MediaAVManipulationAudioVocoderMelody,
   MediaAVManipulationAudioNormalize,
   MediaAVManipulationAudioPaulstretch,
+  MediaAVManipulationAudioPhaser,
   MediaAVManipulationAudioPingPong,
   MediaAVManipulationAudioPitch,
   MediaAVManipulationAudioReverb,

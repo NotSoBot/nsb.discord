@@ -882,6 +882,7 @@ export class Paginator {
 
       // a page edit already on its way (a big file re-uploading) landed after the clear and put back buttons nothing
       // listens to anymore, presses only acknowledged for good
+      await this.renderQueue.catch(() => null);
       if (this.rendering) {
         await this.rendering.catch(() => null);
       }

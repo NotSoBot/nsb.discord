@@ -25,6 +25,9 @@ class ClusterInfoInterval extends Listener {
   trailing = new Timers.Timeout();
 
   async maybeUploadInformation(cluster: ClusterClient, force: boolean = false): Promise<void> {
+    if (!this.connected) {
+      return;
+    }
     if (this.inFlight) {
       // a forced one is answered by the upload that's going
       if (!force) {
@@ -44,6 +47,7 @@ class ClusterInfoInterval extends Listener {
       this.dirty = true;
       if (!this.trailing.hasStarted) {
         this.trailing.start(MAX_TIME_BETWEEN - sinceLast + 1, () => this.maybeUploadInformation(cluster));
+        this.trailing.unref();
       }
       return;
     }
@@ -63,7 +67,7 @@ class ClusterInfoInterval extends Listener {
       } finally {
         this.inFlight = null;
       }
-      if (this.dirty) {
+      if (this.dirty && this.connected) {
         this.maybeUploadInformation(cluster);
       }
     }

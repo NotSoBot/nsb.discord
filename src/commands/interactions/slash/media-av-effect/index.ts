@@ -19,6 +19,7 @@ import { MediaAVAudioFlangerCommand } from './flanger';
 import { MediaAVAudioGapperCommand } from './gapper';
 import { MediaAVAudioNormalizeCommand } from './normalize';
 import { MediaAVAudioPaulstretchCommand } from './paulstretch';
+import { MediaAVAudioPhaserCommand } from './phaser';
 import { MediaAVAudioPingPongCommand } from './ping-pong';
 import { MediaAVAudioReverbCommand } from './reverb';
 import { MediaAVAudioReverseCommand } from './reverse';
@@ -59,6 +60,7 @@ export default class MediaAVEffectGroupCommand extends BaseSlashCommand {
         new MediaAVAudioGapperCommand(),
         new MediaAVAudioNormalizeCommand(),
         new MediaAVAudioPaulstretchCommand(),
+        new MediaAVAudioPhaserCommand(),
         new MediaAVAudioPingPongCommand(),
         new MediaAVAudioReverbCommand(),
         new MediaAVAudioReverseCommand(),

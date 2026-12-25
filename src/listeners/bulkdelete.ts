@@ -51,6 +51,11 @@ class MessageDeleteListener extends Listener {
 
           // the other messages runs sent that this process remembers, the api may not have them all yet
           for (let messageId of messages.keys()) {
+            const mainResponseId = CommandResponsesStore.get(messageId);
+            if (mainResponseId) {
+              addToDelete(mainResponseId);
+              CommandResponsesStore.delete(messageId);
+            }
             for (let responseId of CommandResponsesStore.takeExtraResponses(messageId)) {
               addToDelete(responseId);
             }
@@ -116,10 +121,17 @@ class MessageDeleteListener extends Listener {
         const { channelId, message, messageId, shard } = event;
         // the other messages its run sent that this process remembers (the api may not have them all yet), whatever age.
         // read now, the api's copy below is gone once its row is deleted
+        const mainResponseId = CommandResponsesStore.get(messageId);
         const remembered = CommandResponsesStore.takeExtraResponses(messageId);
+        if (mainResponseId && !remembered.includes(mainResponseId)) {
+          remembered.push(mainResponseId);
+        }
         // newer triggers still have their reply in the command client's memory, the COMMAND_DELETE handler covers those.
         // only ones sent since this process started: right after a restart that memory's empty, they need the api
         if (Date.now() - Snowflake.timestamp(messageId) < COMMAND_EDIT_DURATION && CommandResponsesStore.isTracked(shard, messageId)) {
+          if (mainResponseId) {
+            CommandResponsesStore.delete(messageId);
+          }
           await deleteResponses(shard, channelId, remembered);
           return;
         }
@@ -129,6 +141,9 @@ class MessageDeleteListener extends Listener {
         }
         // nearly every delete on the bot isn't a command, only ask the api when it could have a stored response
         if (!CommandResponsesStore.mightBeTrigger(shard, messageId)) {
+          if (mainResponseId) {
+            CommandResponsesStore.delete(messageId);
+          }
           await deleteResponses(shard, channelId, remembered);
           return;
         }
@@ -137,8 +152,14 @@ class MessageDeleteListener extends Listener {
         try {
           ({ results } = await fetchCommandsResponses({client: shard}, {channelId, triggerIds: [messageId]}));
         } catch(error) {
+          if (mainResponseId) {
+            CommandResponsesStore.delete(messageId);
+          }
           await deleteResponses(shard, channelId, remembered);
           return;
+        }
+        if (mainResponseId) {
+          CommandResponsesStore.delete(messageId);
         }
 
         const responseIds = new Set(remembered);

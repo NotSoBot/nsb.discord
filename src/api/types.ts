@@ -1206,6 +1206,20 @@ export namespace RestOptions {
     stretch?: number,
   }
 
+  export interface MediaAVManipulationAudioPhaser extends MediaBaseOptions {
+    preset?: string,
+    rate?: number,
+    period?: number,
+    bpm?: number,
+    sync?: boolean,
+    nosync?: boolean,
+    feedback?: number,
+    mix?: number,
+    stages?: number,
+    fscale?: number,
+    gain?: number,
+  }
+
   export interface MediaAVManipulationAudioPingPong extends MediaBaseOptions {
     keepLength?: boolean,
     length?: number,

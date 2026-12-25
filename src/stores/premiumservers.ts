@@ -23,12 +23,12 @@ const RETRY_LOAD_AFTER = 30 * 1000;
 class PremiumServersStore extends Store<string, Collections.BaseSet<string>> {
   loader = new LoadOnce<string>(RETRY_LOAD_AFTER);
 
-  bindSnapshot(): void {
+  bindSnapshot(onlyIfUnset: boolean = false): void {
     registerPremiumServersSnapshot((data) => {
       this.loader.hydrate(data, (snapshot, updated) => {
         this.applySnapshot(snapshot, updated);
       });
-    });
+    }, onlyIfUnset);
   }
 
   insert(discordServerId: string, userIds: Array<string>): void {
@@ -124,7 +124,7 @@ class PremiumServersStore extends Store<string, Collections.BaseSet<string>> {
 }
 
 const store = new PremiumServersStore();
-store.bindSnapshot();
+store.bindSnapshot(true);
 export default store;
 
 

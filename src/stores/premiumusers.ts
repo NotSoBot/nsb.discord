@@ -22,8 +22,10 @@ const sharedPremiumState = retainProcessState('notsobot.ts:stores.discordPremium
   onServers: null as ((data: RestResponsesRaw.FetchDiscordPremium) => void) | null,
 }));
 
-export function registerPremiumServersSnapshot(apply: (data: RestResponsesRaw.FetchDiscordPremium) => void): void {
-  sharedPremiumState.onServers = apply;
+export function registerPremiumServersSnapshot(apply: (data: RestResponsesRaw.FetchDiscordPremium) => void, onlyIfUnset: boolean = false): void {
+  if (!onlyIfUnset || !sharedPremiumState.onServers) {
+    sharedPremiumState.onServers = apply;
+  }
 }
 
 export function loadSharedDiscordPremium(context: RequestContext): Promise<RestResponsesRaw.FetchDiscordPremium> {
@@ -121,5 +123,7 @@ class PremiumUsersStore extends Store<string, true> {
 }
 
 const store = new PremiumUsersStore();
-store.bindSnapshot();
+if (!sharedPremiumState.onUsers) {
+  store.bindSnapshot();
+}
 export default store;

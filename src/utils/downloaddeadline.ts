@@ -12,7 +12,18 @@ interface DownloadScope {
 const storageKey = Symbol.for('notsobot.downloadDeadline');
 const storage: AsyncLocalStorage<DownloadScope> = (globalThis as any)[storageKey] ??= new AsyncLocalStorage<DownloadScope>();
 
-export class DownloadTimeoutError extends Error {}
+const DOWNLOAD_TIMEOUT_ERROR_BRAND = Symbol.for('notsobot.errors.DownloadTimeoutError');
+
+export class DownloadTimeoutError extends Error {
+  constructor(message?: string) {
+    super(message);
+    Object.defineProperty(this, DOWNLOAD_TIMEOUT_ERROR_BRAND, {value: true});
+  }
+
+  static [Symbol.hasInstance](instance: unknown): boolean {
+    return Boolean(instance && typeof(instance) === 'object' && (instance as any)[DOWNLOAD_TIMEOUT_ERROR_BRAND]);
+  }
+}
 
 export async function withDownloadDeadline<T>(
   deadline: number,

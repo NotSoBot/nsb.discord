@@ -53,8 +53,10 @@ class PaginatorsStore extends Store<string, PaginatorsStored> {
               await paginator.stop(false);
             }
           }
+          if (this.get(channel.id) === stored) {
+            this.delete(channel.id);
+          }
         }
-        this.delete(channel.id);
       });
       subscriptions.push(subscription);
     }
@@ -78,8 +80,10 @@ class PaginatorsStore extends Store<string, PaginatorsStored> {
                   await paginator.stop(false);
                 }
               }
+              if (this.get(channel.id) === stored) {
+                this.delete(channel.id);
+              }
             }
-            this.delete(channel.id);
           }
         }
       });
@@ -100,6 +104,27 @@ class PaginatorsStore extends Store<string, PaginatorsStored> {
             }
           }
           // a paginator started during the stop's await could have made a new entry, only drop the one we emptied
+          if (!stored.ephemeral.length && !stored.normal.length && this.get(channelId) === stored) {
+            this.delete(channelId);
+          }
+        }
+      });
+      subscriptions.push(subscription);
+    }
+
+    {
+      const subscription = cluster.subscribe(ClientEvents.MESSAGE_DELETE_BULK, async (event) => {
+        const { channelId, messages } = event;
+        if (this.has(channelId)) {
+          const stored = this.get(channelId)!;
+          for (let paginator of stored.normal) {
+            if (paginator.message && messages.has(paginator.message.id)) {
+              stored.normal.delete(paginator);
+
+              paginator.message = null;
+              await paginator.stop(false);
+            }
+          }
           if (!stored.ephemeral.length && !stored.normal.length && this.get(channelId) === stored) {
             this.delete(channelId);
           }

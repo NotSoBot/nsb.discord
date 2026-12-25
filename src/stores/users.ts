@@ -161,8 +161,9 @@ class UserStore extends Store<string, UserFull> {
     options: UserGetOrFetchOptions = {},
   ): Promise<UserFull | null> {
     const promiseKey = `${discordId}:${options.readOnly ? 'ro' : 'rw'}`;
-    if (this.promisesByDiscordId.has(promiseKey)) {
-      return this.promisesByDiscordId.get(promiseKey)!.promise;
+    const existing = this.promisesByDiscordId.get(promiseKey);
+    if (existing) {
+      return existing.timeout.hasStarted ? existing.promise : this.getByDiscordId(discordId);
     }
 
     const { body, fingerprint, hasDiscordUser } = buildDiscordUserSyncPayload(context, discordId);
@@ -190,16 +191,13 @@ class UserStore extends Store<string, UserFull> {
     const promiseKey = `${discordId}:${options.readOnly ? 'ro' : 'rw'}`;
     const existing = this.promisesByDiscordId.get(promiseKey);
     if (existing) {
-      return existing.promise;
+      return existing.timeout.hasStarted ? existing.promise : Promise.resolve(this.getByDiscordId(discordId));
     }
 
     const timeout = new Timers.Timeout();
     let item: PromiseItem;
     const promise = new Promise<UserFull | null>(async (resolve) => {
       timeout.start(5000, () => {
-        if (this.promisesByDiscordId.get(promiseKey) === item) {
-          this.promisesByDiscordId.delete(promiseKey);
-        }
         resolve(this.getByDiscordId(discordId));
       });
 
@@ -300,16 +298,13 @@ class UserStore extends Store<string, UserFull> {
     }
     const existing = this.promisesById.get(userId);
     if (existing) {
-      return existing.promise;
+      return existing.timeout.hasStarted ? existing.promise : this.getById(userId);
     }
 
     const timeout = new Timers.Timeout();
     let item: PromiseItem;
     const promise = new Promise<UserFull | null>(async (resolve) => {
       timeout.start(5000, () => {
-        if (this.promisesById.get(userId) === item) {
-          this.promisesById.delete(userId);
-        }
         resolve(this.getById(userId));
       });
 

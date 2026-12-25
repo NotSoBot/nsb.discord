@@ -108,6 +108,14 @@ class SelectedMediaStore extends Store<string, RestResponsesRaw.SelectedMedia> {
     this.load().catch((error) => log.error('Failed to load selected media', error));
     return subscriptions;
   }
+
+  stop(cluster: ClusterClient | ShardClient) {
+    if (this.expiryInterval) {
+      clearInterval(this.expiryInterval);
+      this.expiryInterval = null;
+    }
+    super.stop(cluster);
+  }
 }
 
 export default new SelectedMediaStore();

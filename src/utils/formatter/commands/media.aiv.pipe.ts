@@ -23,6 +23,7 @@ import {
   jobWaitForResult,
   mediaReply,
 } from '../../../utils';
+import { JobFile, mediaFileValue } from '../../jobfile';
 import { getTranslator } from '../../i18n';
 import { UserError } from '../../errors';
 import { MediascriptChain } from '../mediascript';
@@ -281,6 +282,17 @@ export async function createMessage(
       } else {
         throw new Error('Unknown Piping Error');
       }
+      if (fileResponse && step + 1 < pipers.length) {
+        const piped = fileResponse.items[0].file;
+        const raw = mediaFileValue(piped);
+        const buffer = (raw instanceof JobFile)
+          ? await withDeadline(signal, raw.buffer(context, signal))
+          : raw;
+        file = {
+          filename: `piped-media.${piped.metadata.extension || 'png'}`,
+          value: buffer,
+        };
+      }
     } catch(error) {
       if (!(error instanceof PipeTimeoutError)) {
         throw error;
@@ -296,15 +308,6 @@ export async function createMessage(
       // show what the steps before it made
       const description = `piped: ${pipers.slice(0, step).map((x) => x.command.name).join(' -> ')}\n${message}`;
       return mediaReply(context, fileResponse, {description, replyTo});
-    }
-
-    if (fileResponse) {
-      const piped = fileResponse.items[0].file;
-      const buffer = (piped.value) ? Buffer.from(piped.value, 'base64') : Buffer.alloc(0);
-      file = {
-        filename: `piped-media.${piped.metadata.extension || 'png'}`,
-        value: buffer,
-      };
     }
   }
 

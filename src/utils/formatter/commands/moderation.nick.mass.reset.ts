@@ -11,6 +11,7 @@ import { DisplayPayload, I18n, displayReply, formatUserForAuditLog, renderDispla
 import {
   ERROR_CODES_IGNORE,
   RATELIMIT_TIME,
+  disposeNickComponents,
   expireWithDisplay,
   finishWithDisplay,
   progressTimeout,
@@ -66,8 +67,7 @@ export async function createMessage(
 
   const [ amount, time ] = RATELIMIT_TIME;
 
-  const isExecuting = ServerExecutionsStore.getOrCreate(guild.id);
-  if (isExecuting.nick) {
+  if (ServerExecutionsStore.isNickExecuting(guild.id)) {
     return displayReply(context, {description: translate('nickmass.in_progress')});
   }
 
@@ -86,6 +86,16 @@ export async function createMessage(
     // prompt's run is going, Stop on an old progress message used to stop a later run in the server (they share `isExecuting`)
     const confirmer = new Confirmer(context);
     const components = new Components({timeout: 5 * (60 * 1000)});
+    let message: Structures.Message | null = null;
+    components.onTimeout = () => confirmer.expire(async () => {
+      try {
+        payload.color = EmbedColors.ERROR;
+        payload.footer = translate('nickmass.expired');
+        await expireWithDisplay(context, message, payload);
+      } catch(error) {
+
+      }
+    });
     components.createButton({
       label: translate('common.continue'),
       style: MessageComponentButtonStyles.DANGER,
@@ -98,7 +108,7 @@ export async function createMessage(
           return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
         }
         // checked again here, two prompts could both be continued and rename everyone twice at the same time
-        if (isExecuting.nick) {
+        if (ServerExecutionsStore.isNickExecuting(guild.id)) {
           return ctx.respond(InteractionCallbackTypes.CHANNEL_MESSAGE_WITH_SOURCE, renderEphemeralDisplay(ctx, {translate}, {
             description: translate('nickmass.in_progress'),
           }));
@@ -118,7 +128,11 @@ export async function createMessage(
         const reason = I18n.getCachedGuildTranslator(context).translate('nickmass.reset_audit_reason', {user: formatUserForAuditLog(context.user)});
 
         // read fresh each time, a Stop (or `nick-mass cancel`) ends it while the loop below awaits
-        const { end, isRunning } = run;
+        const { end, isRunning, renew } = run;
+        let stoppedByButton = false;
+        let inFlightEdit: Promise<unknown> | null = null;
+        let progressComponents: Components | undefined;
+        disposeNickComponents(context, components);
         const countFinished = () => amounts.changed + amounts.skipped + amounts.failed + errors.length;
         const describe = (
           headerKey: 'nickmass.reset_cancelled' | 'nickmass.reset_finished',
@@ -155,7 +169,7 @@ export async function createMessage(
           payload.color = EmbedColors.LOG_UPDATE;
 
           // has to outlive the run, Stop is the only way to end it (20 minutes left bigger runs unstoppable)
-          const components = new Components({timeout: progressTimeout(membersThatWillBeEdited)});
+          const components = progressComponents = new Components({timeout: progressTimeout(membersThatWillBeEdited)});
           components.createButton({
             label: translate('common.refresh'),
             style: MessageComponentButtonStyles.SECONDARY,
@@ -163,7 +177,9 @@ export async function createMessage(
               // `payload` holds the result once it ended, this puts it on a progress message the end couldn't edit
               // (a slash command's after 15 minutes) instead of putting the buttons back
               if (!isRunning()) {
-                return ctx.editOrRespond(await renderDisplay(context, payload));
+                const res = await ctx.editOrRespond(await renderDisplay(context, payload));
+                disposeNickComponents(context, components);
+                return res;
               }
               const finished = countFinished();
               const description = describe('nickmass.reset_finished', 'nickmass.reset_cleared');
@@ -173,7 +189,9 @@ export async function createMessage(
               }
               const options = await renderDisplay(context, {...payload, description: description.join('\n'), components});
               if (!isRunning()) {
-                return ctx.editOrRespond(await renderDisplay(context, payload));
+                const res = await ctx.editOrRespond(await renderDisplay(context, payload));
+                disposeNickComponents(context, components);
+                return res;
               }
               return ctx.editOrRespond(options);
             },
@@ -189,8 +207,14 @@ export async function createMessage(
               if (!end()) {
                 return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
               }
+              stoppedByButton = true;
+              if (inFlightEdit) {
+                await inFlightEdit.catch(() => {});
+              }
               setStopped('nickmass.reset_cleared');
-              return displayReply(context, payload, {replyTo: ctx});
+              const res = await displayReply(context, payload, {replyTo: ctx});
+              disposeNickComponents(context, components);
+              return res;
             },
           });
           try {
@@ -206,6 +230,7 @@ export async function createMessage(
           if (!isRunning()) {
             break;
           }
+          renew();
 
           if (!member.nick) {
             amounts.skipped++;
@@ -223,7 +248,9 @@ export async function createMessage(
           }
 
           try {
-            await member.editNick('', {reason});
+            const edit = member.editNick('', {reason});
+            inFlightEdit = edit;
+            await edit;
             amounts.changed++;
           } catch(error) {
             errors.push(error);
@@ -239,6 +266,8 @@ export async function createMessage(
               end();
               break;
             }
+          } finally {
+            inFlightEdit = null;
           }
         }
 
@@ -246,11 +275,14 @@ export async function createMessage(
         if (end()) {
           payload.color = EmbedColors.LOG_CREATION;
           payload.description = describe('nickmass.reset_finished', 'nickmass.reset_reset').join('\n');
+        } else if (stoppedByButton) {
+          // Stop already waited for any in-flight edit and rendered the final counts
+          return;
         } else {
           // counted again, the edit that was going when Stop was pressed has landed by now
           setStopped('nickmass.reset_reset');
         }
-        return finishWithDisplay(context, ctx, message, payload);
+        return finishWithDisplay(context, ctx, message, payload, progressComponents);
       },
     });
 
@@ -262,25 +294,18 @@ export async function createMessage(
           return ctx.respond(InteractionCallbackTypes.DEFERRED_UPDATE_MESSAGE);
         }
 
-        return confirmer.cancel(ctx, () => {
+        return confirmer.cancel(ctx, async () => {
           payload.color = EmbedColors.ERROR;
           payload.title = translate('nickmass.reset_cancelled_title');
           payload.description = translate('nickmass.reset_cancelled_before', {count: members.length.toLocaleString(language)});
-          return displayReply(context, payload, {replyTo: ctx});
+          const res = await displayReply(context, payload, {replyTo: ctx});
+          disposeNickComponents(context, components);
+          return res;
         });
       },
     });
 
-    const message = await replyWithMessage(context, await renderDisplay(context, {...payload, components}));
-    components.onTimeout = () => confirmer.expire(async () => {
-      try {
-        payload.color = EmbedColors.ERROR;
-        payload.footer = translate('nickmass.expired');
-        await expireWithDisplay(context, message, payload);
-      } catch(error) {
-
-      }
-    });
+    message = await replyWithMessage(context, await renderDisplay(context, {...payload, components}));
     return message || undefined;
   }
   return displayReply(context, {description: translate('nickmass.reset_none')});

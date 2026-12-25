@@ -270,7 +270,7 @@ export async function rerenderMusicQueue(context: ComponentContext, page?: strin
     return;
   }
   const stored = PaginatorsStore.get(message.channelId);
-  const paginator = (stored) ? [...stored.normal, ...stored.ephemeral].find((x) => x.messageId === message.id) : undefined;
+  const paginator = (stored) ? [...stored.normal, ...stored.ephemeral].find((x) => x.messageId === message.id && x.ownsMessage) : undefined;
   if (paginator && !paginator.stopped) {
     return paginator.renderPage(context);
   }

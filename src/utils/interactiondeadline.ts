@@ -148,6 +148,7 @@ export function startEarlyDefer(
       // what happened
     }
   }, delay);
+  timeout.unref();
   return () => {
     stopped = true;
     clearTimeout(timeout);

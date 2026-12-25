@@ -4837,6 +4837,25 @@ export async function mediaAVManipulationAudioPaulstretch(
 }
 
 
+export async function mediaAVManipulationAudioPhaser(
+  context: RequestContext,
+  options: RestOptions.MediaAVManipulationAudioPhaser,
+): Promise<RestResponsesRaw.JobResponse> {
+  const {preset, rate, period, bpm, sync, nosync, feedback, mix, stages, fscale, gain, safe, url} = options;
+  return request(context, {
+    file: options.file,
+    query: {
+      preset, rate, period, bpm, sync, nosync, feedback, mix, stages, fscale, gain, safe, url,
+      max_file_size: getDefaultMaxFileSize(context, options),
+    },
+    route: {
+      method: HTTPMethods.POST,
+      path: Api.MEDIA_AV_MANIPULATION_AUDIO_PHASER,
+    },
+  });
+}
+
+
 export async function mediaAVManipulationAudioPingPong(
   context: RequestContext,
   options: RestOptions.MediaAVManipulationAudioPingPong,

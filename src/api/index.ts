@@ -2100,6 +2100,14 @@ export async function mediaAVManipulationAudioPaulstretch(
 }
 
 
+export async function mediaAVManipulationAudioPhaser(
+  context: RequestContext,
+  options: RestOptions.MediaAVManipulationAudioPhaser,
+) {
+  return raw.mediaAVManipulationAudioPhaser(context, options);
+}
+
+
 export async function mediaAVManipulationAudioPingPong(
   context: RequestContext,
   options: RestOptions.MediaAVManipulationAudioPingPong,

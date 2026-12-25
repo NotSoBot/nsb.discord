@@ -41,6 +41,8 @@ class ReminderInterval extends Listener {
   deleteRetries = new Collections.BaseCollection<string, Timers.Timeout>();
   // sent and deleted for a while, a fetch that read the api before our delete would otherwise send it again
   completed = new Collections.BaseCollection<string, true>({expire: 10 * 60 * 1000});
+  private scanChain: Promise<void> = Promise.resolve();
+  private startupOrResyncActive = false;
   deleteRetryMin = 15 * 1000;
   deleteRetryMax = 10 * 60 * 1000;
   // waits before each retry of a dm discord refused for opening dms too fast
@@ -390,26 +392,27 @@ class ReminderInterval extends Listener {
       subscriptions.push(subscription);
     }
 
+    const gen = ++this.generation;
     {
       // missed deletes/updates would leave stale timers around, reschedule everything from the api
       const subscription = apiEvents.subscribe(ApiEventsSpewerEvents.RESYNC, () => {
-        this.resync(cluster).catch((error) => {
+        this.resync(cluster, gen).catch((error) => {
           log.error('Failed to resync reminders', error);
         });
       });
       subscriptions.push(subscription);
     }
 
-    this.startup(cluster).catch((error) => {
+    this.startup(cluster, gen).catch((error) => {
       log.error('Failed to scan for reminders on startup', error);
     });
     this.interval.start(this.intervalTime, async () => {
-      if (this.scanning) {
+      if (this.scanning || this.startupOrResyncActive || gen !== this.generation) {
         return;
       }
       this.scanning = true;
       try {
-        await this.scanForReminders(cluster);
+        await this.enqueueScan(gen, () => this.scanForReminders(cluster));
       } catch(error) {
         log.error('Failed to scan for reminders', error);
       } finally {
@@ -419,14 +422,19 @@ class ReminderInterval extends Listener {
     // send overdue ones that nothing scheduled, then schedule the ones due before the next catch up
     // (both skip reminders that are already scheduled or being sent)
     this.catchUpInterval.start(this.catchUpIntervalTime, async () => {
-      if (this.catchingUp) {
+      if (this.catchingUp || this.startupOrResyncActive || gen !== this.generation) {
         return;
       }
       this.catchingUp = true;
       try {
-        const now = Date.now();
-        await this.scanForRemindersExpired(cluster, now - 2000);
-        await this.scanForReminders(cluster, now - 2000, now + this.catchUpIntervalTime + this.scanMargin);
+        await this.enqueueScan(gen, async () => {
+          const now = Date.now();
+          await this.scanForRemindersExpired(cluster, now - 2000);
+          if (gen !== this.generation) {
+            return;
+          }
+          await this.scanForReminders(cluster, now - 2000, now + this.catchUpIntervalTime + this.scanMargin);
+        });
       } catch(error) {
         log.error('Failed to catch up on reminders', error);
       } finally {
@@ -437,46 +445,80 @@ class ReminderInterval extends Listener {
     return subscriptions;
   }
 
-  async resync(cluster: ClusterClient): Promise<void> {
-    const shard = cluster.shards.first();
-    if (!shard) {
-      return;
-    }
-
-    // remember what was scheduled before fetching, anything an event changes while we wait is newer than the fetch
-    const scheduled = new Map<string, ReminderItem>();
-    for (let [reminderId, item] of this.reminders) {
-      scheduled.set(reminderId, item);
-    }
-
-    // fetch before dropping anything so a failed fetch keeps the current timers
-    const now = Date.now();
-    const timestampMin = now - 2000;
-    const reminders = await this.fetchReminders(shard, timestampMin, now + this.intervalTime + this.scanMargin);
-    for (let [reminderId, item] of scheduled) {
-      // older ones are outside what we fetched and about to fire anyways
-      if (this.reminders.get(reminderId) === item && timestampMin <= Date.parse(item.reminder.timestamp_start)) {
-        this.removeReminder(reminderId);
+  private enqueueScan(gen: number, fn: () => Promise<void>, exclusive: boolean = false): Promise<void> {
+    const run = async () => {
+      if (gen !== this.generation) {
+        return;
       }
-    }
-    // skips the ones that were sent or rescheduled by an event in the meantime
-    for (let [reminderId, reminder] of reminders) {
-      this.insertReminder(cluster, reminder);
-    }
-    await this.scanForRemindersExpired(cluster, timestampMin);
+      if (exclusive) {
+        this.startupOrResyncActive = true;
+      }
+      try {
+        await fn();
+      } finally {
+        if (exclusive) {
+          this.startupOrResyncActive = false;
+        }
+      }
+    };
+    const next = this.scanChain.then(run, run);
+    this.scanChain = next.catch(() => {});
+    return next;
   }
 
-  async startup(cluster: ClusterClient) {
-    // reschedule deletes that a stop() cleared before anything else, so a failed scan below can't strand them until the next interval
-    const shard = cluster.shards.first();
-    if (shard) {
-      await this.retryHandledDeletes(shard);
-    }
+  async resync(cluster: ClusterClient, gen: number = this.generation): Promise<void> {
+    return this.enqueueScan(gen, async () => {
+      const shard = cluster.shards.first();
+      if (!shard || gen !== this.generation) {
+        return;
+      }
 
-    // run these one after the other so a reminder in the overlap isn't sent twice
-    const now = Date.now();
-    await this.scanForRemindersExpired(cluster, now - 2000);
-    await this.scanForReminders(cluster, now - 2000);
+      // remember what was scheduled before fetching, anything an event changes while we wait is newer than the fetch
+      const scheduled = new Map<string, ReminderItem>();
+      for (let [reminderId, item] of this.reminders) {
+        scheduled.set(reminderId, item);
+      }
+
+      // fetch before dropping anything so a failed fetch keeps the current timers
+      const now = Date.now();
+      const timestampMin = now - 2000;
+      const reminders = await this.fetchReminders(shard, timestampMin, now + this.intervalTime + this.scanMargin);
+      if (gen !== this.generation) {
+        return;
+      }
+      for (let [reminderId, item] of scheduled) {
+        // older ones are outside what we fetched and about to fire anyways
+        if (this.reminders.get(reminderId) === item && timestampMin <= Date.parse(item.reminder.timestamp_start)) {
+          this.removeReminder(reminderId);
+        }
+      }
+      // skips the ones that were sent or rescheduled by an event in the meantime
+      for (let [reminderId, reminder] of reminders) {
+        this.insertReminder(cluster, reminder);
+      }
+      await this.scanForRemindersExpired(cluster, timestampMin);
+    }, true);
+  }
+
+  async startup(cluster: ClusterClient, gen: number = this.generation) {
+    return this.enqueueScan(gen, async () => {
+      // reschedule deletes that a stop() cleared before anything else, so a failed scan below can't strand them until the next interval
+      const shard = cluster.shards.first();
+      if (shard) {
+        await this.retryHandledDeletes(shard);
+      }
+      if (gen !== this.generation) {
+        return;
+      }
+
+      // run these one after the other so a reminder in the overlap isn't sent twice
+      const now = Date.now();
+      await this.scanForRemindersExpired(cluster, now - 2000);
+      if (gen !== this.generation) {
+        return;
+      }
+      await this.scanForReminders(cluster, now - 2000);
+    }, true);
   }
 
   stop(cluster: ClusterClient | ShardClient) {

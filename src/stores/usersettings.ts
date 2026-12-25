@@ -115,8 +115,9 @@ class UserSettingsStore extends Store<string, RestResponsesRaw.UserSettings> {
     context: RequestContext,
     userId: string,
   ): Promise<RestResponsesRaw.UserSettings | null> {
-    if (this.promisesByUserId.has(userId)) {
-      return this.promisesByUserId.get(userId)!.promise;
+    const existing = this.promisesByUserId.get(userId);
+    if (existing) {
+      return existing.timeout.hasStarted ? existing.promise : (this.lastKnown.get(userId) || null);
     }
     if (this.has(userId)) {
       return this.get(userId)!;
@@ -130,7 +131,7 @@ class UserSettingsStore extends Store<string, RestResponsesRaw.UserSettings> {
   ): Promise<RestResponsesRaw.UserSettings | null> {
     const existing = this.promisesByUserId.get(userId);
     if (existing) {
-      return existing.promise;
+      return existing.timeout.hasStarted ? existing.promise : (this.lastKnown.get(userId) || null);
     }
 
     const timeout = new Timers.Timeout();
@@ -145,9 +146,6 @@ class UserSettingsStore extends Store<string, RestResponsesRaw.UserSettings> {
     let item: UserSettingsPromiseItem;
     const promise = new Promise<RestResponsesRaw.UserSettings | null>(async (resolve) => {
       timeout.start(FETCH_TIMEOUT, () => {
-        if (this.promisesByUserId.get(userId) === item) {
-          this.promisesByUserId.delete(userId);
-        }
         resolve(onFailed());
       });
 

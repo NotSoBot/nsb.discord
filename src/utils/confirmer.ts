@@ -90,6 +90,9 @@ export class Confirmer {
         this.transition('running', 'pending');
       } else {
         this.transition('running', 'done');
+        if (this.context) {
+          await showConfirmerError(this.context, ctx, error).catch(() => null);
+        }
       }
       throw error;
     } finally {

@@ -72,6 +72,8 @@ const NETWORK_ERROR_MESSAGES: ReadonlyArray<[string, string]> = [
 // bot.ts or apievents.ts, which keep calling the first copy. With the storage per copy, the reloaded command clients ran
 // commands in the new one while bot.ts' rest response reporting read the old one, so every rest error after a refresh
 // lost its command, and the throttles/api down state were split in two
+const API_HEALTHY_SUSTAIN = 30 * 1000;
+
 interface SentryState {
   // when this process first saw the api unreachable (a failed events connection or a 502 from it), until it answers again
   apiUnreachableSince: number | null,
@@ -81,6 +83,8 @@ interface SentryState {
   componentListenerContexts: WeakMap<object, SentryCommandContext>,
   // fingerprint -> when it was last sent
   lastSentAt: Map<string, number>,
+  // when this process most recently saw the api unreachable
+  lastUnreachableAt: number | null,
 }
 
 const state: SentryState = (globalThis as any).notsobotSentryState = (globalThis as any).notsobotSentryState || {
@@ -88,18 +92,33 @@ const state: SentryState = (globalThis as any).notsobotSentryState = (globalThis
   commandContextStorage: new AsyncLocalStorage<SentryCommandContext>(),
   componentListenerContexts: new WeakMap<object, SentryCommandContext>(),
   lastSentAt: new Map<string, number>(),
+  lastUnreachableAt: null,
 };
+if (state.lastUnreachableAt === undefined) {
+  state.lastUnreachableAt = null;
+}
 const { commandContextStorage, componentListenerContexts, lastSentAt } = state;
 
 
 export function markApiUnreachable(): void {
-  if (state.apiUnreachableSince === null) {
-    state.apiUnreachableSince = Date.now();
+  const now = Date.now();
+  const recoveredByQuiet = state.lastUnreachableAt !== null && API_HEALTHY_SUSTAIN <= now - state.lastUnreachableAt;
+  state.lastUnreachableAt = now;
+  if (state.apiUnreachableSince === null || recoveredByQuiet) {
+    state.apiUnreachableSince = now;
   }
 }
 
-export function markApiReachable(): void {
-  state.apiUnreachableSince = null;
+export function markApiReachable(force: boolean = false): void {
+  if (force || state.apiUnreachableSince === null) {
+    state.apiUnreachableSince = null;
+    state.lastUnreachableAt = null;
+    return;
+  }
+  if (state.lastUnreachableAt === null || Date.now() - state.lastUnreachableAt >= API_HEALTHY_SUSTAIN) {
+    state.apiUnreachableSince = null;
+    state.lastUnreachableAt = null;
+  }
 }
 
 // unreachable for less than a deploy takes, not worth an event yet (the bot retries on its own)

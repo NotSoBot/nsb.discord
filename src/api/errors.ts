@@ -127,12 +127,19 @@ export function getJobApiError(job: RestResponsesRaw.JobResponse): ApiErrorBody 
 
 
 // thrown for failed jobs so the command error handler can translate them like any other api error
+const JOB_ERROR_BRAND = Symbol.for('notsobot.errors.JobError');
+
 export class JobError extends Error {
   apiError: ApiErrorBody | null;
 
   constructor(job: RestResponsesRaw.JobResponse) {
     super(`Job Failed: ${job.result.error}`);
+    Object.defineProperty(this, JOB_ERROR_BRAND, {value: true});
     this.apiError = getJobApiError(job);
+  }
+
+  static [Symbol.hasInstance](instance: unknown): boolean {
+    return Boolean(instance && typeof(instance) === 'object' && (instance as any)[JOB_ERROR_BRAND]);
   }
 }
 

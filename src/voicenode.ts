@@ -266,6 +266,7 @@ class GuildVoice {
   // tabletop mixer mode suppresses NotSoAI TTS and holds normal music queue
   tabletopMode?: boolean;
   lastTabletopMusicUrl?: null | string;
+  activeTabletop?: Record<string, unknown>;
   pendingTabletop?: Record<string, unknown>;
   tabletopAloneTimeout: null | Timer = null;
   tabletopAloneLeaveTimeout: null | Timer = null;
@@ -321,6 +322,72 @@ class GuildVoice {
 
 function pauseState(paused: boolean, alone: boolean): PauseState {
   return (paused) ? ((alone) ? 'alone' : 'user') : 'none';
+}
+
+// normalizes tabletop mixer state across failover/handover to match notsobot.voice TabletopUpdate semantics
+export function applyTabletopPatch(
+  prev: Record<string, unknown> | undefined,
+  patch: Record<string, unknown>,
+  keepOneShots: boolean = false,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = {...(prev || {})};
+  if (next.music && typeof(next.music) === 'object') {
+    next.music = {...(next.music as Record<string, unknown>)};
+  }
+  delete next.sfxTrigger;
+  delete next.sfxStop;
+  delete next.musicNext;
+  delete next.scene;
+
+  if (patch.scene && typeof(patch.scene) === 'object') {
+    const scene = patch.scene as Record<string, unknown>;
+    if (scene.ambience !== undefined) {
+      next.ambience = scene.ambience;
+    }
+    if (scene.music !== undefined) {
+      next.music = scene.music;
+    }
+    delete next.musicPaused;
+    delete next.musicIntensity;
+  } else {
+    if (patch.ambience !== undefined) {
+      next.ambience = patch.ambience;
+    }
+    if (patch.music !== undefined) {
+      next.music = patch.music;
+      delete next.musicPaused;
+      delete next.musicIntensity;
+    }
+    if (typeof(patch.musicIntensity) === 'number') {
+      if (next.music && typeof(next.music) === 'object') {
+        next.music = {...(next.music as Record<string, unknown>), intensity: patch.musicIntensity};
+        delete next.musicIntensity;
+      } else {
+        next.musicIntensity = patch.musicIntensity;
+      }
+    }
+    if (typeof(patch.musicPaused) === 'boolean') {
+      next.musicPaused = patch.musicPaused;
+    }
+  }
+  if (typeof(patch.masterVolume) === 'number') {
+    next.masterVolume = patch.masterVolume;
+  }
+  if (typeof(patch.muted) === 'boolean') {
+    next.muted = patch.muted;
+  }
+  if (keepOneShots) {
+    if (patch.musicNext && patch.music === undefined && !patch.scene) {
+      next.musicNext = patch.musicNext;
+    }
+    if (patch.sfxStop !== undefined) {
+      next.sfxStop = patch.sfxStop;
+    }
+    if (patch.sfxTrigger !== undefined) {
+      next.sfxTrigger = patch.sfxTrigger;
+    }
+  }
+  return next;
 }
 
 
@@ -503,6 +570,8 @@ export type HandoverGuild = LegacyGuildFlags & {
   shard: ShardClient,
   speed?: number,
   startQueue: boolean,
+  activeTabletop?: Record<string, unknown>,
+  pendingTabletop?: Record<string, unknown>,
   tabletopMode?: boolean,
   tabletopPausedAlone?: boolean,
   tempo?: number,
@@ -534,7 +603,7 @@ export interface VoiceNodeHandover {
   recoveredSessions: Array<[string, {loadedAt: number, session: RestResponsesRaw.MusicSession}]>,
   resumeDone: boolean,
   // `channelId` is null for a player that was disconnected, it isn't rejoined. `idle` is 24/7 with nothing playing
-  resumedPlayers: Array<{channelId: null | string, effects?: Array<string>, guildId: string, idle?: boolean, nodeId: string, paused: boolean, position: number, speed?: number, tempo?: number, volume?: number}>,
+  resumedPlayers: Array<{activeTabletop?: Record<string, unknown>, channelId: null | string, effects?: Array<string>, guildId: string, idle?: boolean, nodeId: string, paused: boolean, position: number, speed?: number, tabletopMode?: boolean, tempo?: number, volume?: number}>,
   triedResume: boolean,
 }
 
@@ -852,8 +921,14 @@ export class NodeConnection {
         continue;
       }
       // one without voice in queue mode was disconnected, it's held paused for someone to resume
-      if ((player.voice && player.voice.channelId) || player.queue) {
+      const isTabletop = player.mode === 'tabletop';
+      if ((player.voice && player.voice.channelId) || player.queue || isTabletop) {
+        const activeTabletop = isTabletop ? {
+          ...(player.tabletopMusic !== undefined ? {music: player.tabletopMusic} : {}),
+          ...(player.ambience?.length ? {ambience: player.ambience} : {}),
+        } : undefined;
         this.client.resumedPlayers.set(player.guildId, {
+          ...(activeTabletop ? {activeTabletop} : {}),
           channelId: (player.voice) ? player.voice.channelId : null,
           effects: player.effects || [],
           // in voice without a track: 24/7 kept us there after the queue ran out, the next play starts the queue again
@@ -863,6 +938,7 @@ export class NodeConnection {
           position: player.position || 0,
           volume: player.volume ?? 100,
           speed: player.speed || 1,
+          ...(isTabletop ? {tabletopMode: true} : {}),
           tempo: player.tempo ?? 100,
         });
       }
@@ -985,7 +1061,7 @@ export class VoiceNodeClient extends EventSpewer {
   nodesFetching: null | Promise<void> = null;
   readyShards = new Set<number>();
   // players a node kept for us through a restart, rejoined once their shard is ready
-  resumedPlayers = new Map<string, {channelId: null | string, effects?: Array<string>, idle?: boolean, node: NodeConnection, paused: boolean, position: number, speed?: number, tempo?: number, volume?: number}>();
+  resumedPlayers = new Map<string, {activeTabletop?: Record<string, unknown>, channelId: null | string, effects?: Array<string>, idle?: boolean, node: NodeConnection, paused: boolean, position: number, speed?: number, tabletopMode?: boolean, tempo?: number, volume?: number}>();
   // music sessions from the api that no node kept playing (it restarted too), rejoined once their server is loaded
   recoveredSessions = new Map<string, {loadedAt: number, session: RestResponsesRaw.MusicSession}>();
   recoveryInterval: null | ReturnType<typeof setInterval> = null;
@@ -1177,7 +1253,7 @@ export class VoiceNodeClient extends EventSpewer {
   // the restarted shard identified as a new session, so discord dropped us from voice: join again for the nodes'
   // players, they continue where they were held once the new voice state reaches them
   rejoinResumed() {
-    for (const [guildId, { channelId, effects, idle, node, paused, position, speed, tempo, volume }] of Array.from(this.resumedPlayers)) {
+    for (const [guildId, { activeTabletop, channelId, effects, idle, node, paused, position, speed, tabletopMode, tempo, volume }] of Array.from(this.resumedPlayers)) {
       const shard = this.shardForGuild(guildId);
       if (!shard || !this.readyShards.has(shard.shardId)) {
         continue;
@@ -1187,6 +1263,12 @@ export class VoiceNodeClient extends EventSpewer {
         // disconnected before the restart, still waiting for someone to resume it
         const guild = new GuildVoice(shard, node, {name: 'disconnected'});
         Object.assign(guild, {effects, position: {at: Date.now(), value: position}, speed, tempo, volume});
+        if (tabletopMode) {
+          guild.tabletopMode = true;
+          if (activeTabletop) {
+            guild.activeTabletop = {...activeTabletop};
+          }
+        }
         this.guilds.set(guildId, guild);
         continue;
       }
@@ -1201,7 +1283,13 @@ export class VoiceNodeClient extends EventSpewer {
         continue;
       }
       Object.assign(guild, {effects, position: {at: Date.now(), value: (idle) ? 0 : position}, speed, tempo, volume});
-      if (idle) {
+      if (tabletopMode) {
+        guild.tabletopMode = true;
+        if (activeTabletop) {
+          guild.activeTabletop = {...activeTabletop};
+        }
+        this.handleListeners(guildId);
+      } else if (idle) {
         this.idleUnlessStaying(guildId, guild).catch((error) => log.warn(`voice node idle ${guildId}`, error));
       }
     }
@@ -1529,7 +1617,8 @@ export class VoiceNodeClient extends EventSpewer {
       if (joined) {
         joined.tabletopMode = true;
         if (tabletop) {
-          joined.pendingTabletop = tabletop;
+          joined.pendingTabletop = applyTabletopPatch(undefined, tabletop, true);
+          joined.activeTabletop = applyTabletopPatch(joined.activeTabletop, tabletop, false);
         }
       }
       return;
@@ -1537,6 +1626,9 @@ export class VoiceNodeClient extends EventSpewer {
     guild.tabletopMode = (mode === 'tabletop');
     guild.dryAlone = false;
     if (mode === 'tabletop') {
+      if (tabletop) {
+        guild.activeTabletop = applyTabletopPatch(guild.activeTabletop, tabletop, false);
+      }
       this.dropSpeechTurn(guildId);
       if (guild.phase.name === 'playing' && guild.phase.aloneTimeout) {
         clearTimeout(guild.phase.aloneTimeout);
@@ -1547,6 +1639,7 @@ export class VoiceNodeClient extends EventSpewer {
         guild.phase.leaveTimeout = null;
       }
     } else {
+      guild.activeTabletop = undefined;
       guild.pendingTabletop = undefined;
       guild.tabletopPausedAlone = false;
       this.clearTabletopAloneTimers(guild);
@@ -1591,7 +1684,8 @@ export class VoiceNodeClient extends EventSpewer {
       const joined = this.join(shard, guildId, channelId, node, {name: 'starting', resumeAt: null});
       if (joined) {
         joined.tabletopMode = true;
-        joined.pendingTabletop = tabletop;
+        joined.pendingTabletop = applyTabletopPatch(undefined, tabletop, true);
+        joined.activeTabletop = applyTabletopPatch(joined.activeTabletop, tabletop, false);
       }
       return;
     }
@@ -1602,11 +1696,13 @@ export class VoiceNodeClient extends EventSpewer {
       guild.phase.leaveTimeout = null;
     }
     if (guild.phase.name === 'starting') {
-      guild.pendingTabletop = {...(guild.pendingTabletop || {}), ...tabletop};
+      guild.pendingTabletop = applyTabletopPatch(guild.pendingTabletop, tabletop, true);
+      guild.activeTabletop = applyTabletopPatch(guild.activeTabletop, tabletop, false);
       return;
     }
     if (guild.phase.name === 'disconnected') {
-      guild.pendingTabletop = {...(guild.pendingTabletop || {}), ...tabletop};
+      guild.pendingTabletop = applyTabletopPatch(guild.pendingTabletop, tabletop, true);
+      guild.activeTabletop = applyTabletopPatch(guild.activeTabletop, tabletop, false);
       if (channelId) {
         this.reconnect(guildId, channelId);
       }
@@ -1615,6 +1711,7 @@ export class VoiceNodeClient extends EventSpewer {
     const nextTabletop = (guild.tabletopPausedAlone && tabletop.muted === undefined)
       ? {...tabletop, muted: false}
       : tabletop;
+    guild.activeTabletop = applyTabletopPatch(guild.activeTabletop, nextTabletop, false);
     if (guild.tabletopPausedAlone) {
       guild.tabletopPausedAlone = false;
       this.clearTabletopAloneTimers(guild);
@@ -2099,6 +2196,8 @@ export class VoiceNodeClient extends EventSpewer {
           guild.tabletopAloneLeaveTimeout = null;
           if (stillAlone()) {
             guild.tabletopMode = false;
+            guild.activeTabletop = undefined;
+            guild.pendingTabletop = undefined;
             guild.tabletopPausedAlone = false;
             guild.dryAlone = false;
             this.clearTabletopAloneTimers(guild);
@@ -2143,6 +2242,8 @@ export class VoiceNodeClient extends EventSpewer {
         guild.tabletopAloneLeaveTimeout = null;
         if (stillAlone()) {
           guild.tabletopMode = false;
+          guild.activeTabletop = undefined;
+          guild.pendingTabletop = undefined;
           guild.tabletopPausedAlone = false;
           guild.dryAlone = false;
           this.clearTabletopAloneTimers(guild);
@@ -2498,7 +2599,7 @@ export class VoiceNodeClient extends EventSpewer {
       return null;
     }
     this.guilds.delete(guildId);
-    this.speechSent.delete(guildId);
+    this.clearSentSpeech(guildId);
     // speech held for NotSoAI's answer has nowhere to go, and the next join's `tts play` isn't held behind it
     this.dropSpeechTurn(guildId);
     this.resolveNextTrack(guildId, 'left');
@@ -2648,9 +2749,15 @@ export class VoiceNodeClient extends EventSpewer {
     if (phase.name === 'starting') {
       if (guild.tabletopMode) {
         body.mode = 'tabletop';
-        if (guild.pendingTabletop) {
-          body.tabletop = guild.pendingTabletop;
-          guild.pendingTabletop = undefined;
+        const tabletopPayload = guild.pendingTabletop
+          ? applyTabletopPatch(guild.activeTabletop, guild.pendingTabletop, true)
+          : guild.activeTabletop;
+        if (tabletopPayload && Object.keys(tabletopPayload).length) {
+          body.tabletop = tabletopPayload;
+          if (guild.pendingTabletop) {
+            guild.activeTabletop = applyTabletopPatch(guild.activeTabletop, guild.pendingTabletop, false);
+            guild.pendingTabletop = undefined;
+          }
         } else {
           body.paused = true;
         }
@@ -2685,9 +2792,15 @@ export class VoiceNodeClient extends EventSpewer {
     } else if (phase.name === 'disconnected') {
       if (guild.tabletopMode) {
         body.mode = 'tabletop';
-        if (guild.pendingTabletop) {
-          body.tabletop = guild.pendingTabletop;
-          guild.pendingTabletop = undefined;
+        const tabletopPayload = guild.pendingTabletop
+          ? applyTabletopPatch(guild.activeTabletop, guild.pendingTabletop, true)
+          : guild.activeTabletop;
+        if (tabletopPayload && Object.keys(tabletopPayload).length) {
+          body.tabletop = tabletopPayload;
+          if (guild.pendingTabletop) {
+            guild.activeTabletop = applyTabletopPatch(guild.activeTabletop, guild.pendingTabletop, false);
+            guild.pendingTabletop = undefined;
+          }
         } else {
           body.paused = true;
         }
@@ -2843,15 +2956,31 @@ export class VoiceNodeClient extends EventSpewer {
       case 'MIXER_STATE': {
         const g = this.guilds.get(guildId);
         const m = event.data.music;
-        if (g && g.tabletopMode && m && m.url && g.lastTabletopMusicUrl !== m.url) {
-          g.lastTabletopMusicUrl = m.url;
-          patchGuildTabletopTrack({client: g.shard}, guildId, {
-            id: m.id,
-            source: m.source,
-            title: m.title,
-            trackIndex: m.trackIndex ?? 0,
-            url: m.url,
-          }).catch((error) => log.warn(`tabletop track sync ${guildId}`, error));
+        if (g && g.tabletopMode && m && m.url) {
+          if (g.activeTabletop?.music && typeof(g.activeTabletop.music) === 'object') {
+            g.activeTabletop = {
+              ...g.activeTabletop,
+              music: {
+                ...(g.activeTabletop.music as Record<string, unknown>),
+                id: m.id,
+                source: m.source,
+                title: m.title,
+                trackIndex: m.trackIndex ?? 0,
+                url: m.url,
+                ...(typeof(m.intensity) === 'number' ? {intensity: m.intensity} : {}),
+              },
+            };
+          }
+          if (g.lastTabletopMusicUrl !== m.url) {
+            g.lastTabletopMusicUrl = m.url;
+            patchGuildTabletopTrack({client: g.shard}, guildId, {
+              id: m.id,
+              source: m.source,
+              title: m.title,
+              trackIndex: m.trackIndex ?? 0,
+              url: m.url,
+            }).catch((error) => log.warn(`tabletop track sync ${guildId}`, error));
+          }
         } else if (g && (!m || !m.url)) {
           g.lastTabletopMusicUrl = null;
         }
@@ -3010,6 +3139,20 @@ export class VoiceNodeClient extends EventSpewer {
       if (turn.timeout) {
         clearTimeout(turn.timeout);
       }
+      for (const clip of turn.held) {
+        this.speechEnded(clip.id);
+      }
+    }
+  }
+
+  private clearSentSpeech(guildId: string) {
+    const sent = this.speechSent.get(guildId);
+    if (!sent) {
+      return;
+    }
+    this.speechSent.delete(guildId);
+    for (const id of sent.keys()) {
+      this.speechEnded(id);
     }
   }
 
@@ -3080,7 +3223,7 @@ export class VoiceNodeClient extends EventSpewer {
       const stopping = this.playerOp(guild, async () => {
         if (this.guilds.get(guildId) === guild) {
           await guild.node.updatePlayer(guildId, {speak: null});
-          this.speechSent.delete(guildId);
+          this.clearSentSpeech(guildId);
         }
       });
       this.endSpeechTurn(guildId);
@@ -3143,7 +3286,7 @@ export class VoiceNodeClient extends EventSpewer {
           return false;
         }
         await guild.node.updatePlayer(guildId, {speak: null});
-        this.speechSent.delete(guildId);
+        this.clearSentSpeech(guildId);
         return true;
       });
       stopped = stopped || onNode;
@@ -3396,6 +3539,9 @@ export class VoiceNodeClient extends EventSpewer {
     const paused = guild.paused;
     const isTabletop = Boolean(guild.tabletopMode);
     const pendingTabletop = isTabletop ? guild.pendingTabletop : undefined;
+    const tabletopPayload = isTabletop
+      ? (pendingTabletop ? applyTabletopPatch(guild.activeTabletop, pendingTabletop, true) : guild.activeTabletop)
+      : undefined;
     const updateBody: Record<string, unknown> = {
       ...(voice) ? {voice} : {},
       effects: guild.effects || [],
@@ -3409,8 +3555,11 @@ export class VoiceNodeClient extends EventSpewer {
     };
     if (isTabletop) {
       updateBody.mode = 'tabletop';
-      if (pendingTabletop) {
-        updateBody.tabletop = pendingTabletop;
+      const nextTabletop = (guild.tabletopPausedAlone && tabletopPayload?.muted === undefined)
+        ? {...(tabletopPayload || {}), muted: true}
+        : tabletopPayload;
+      if (nextTabletop && Object.keys(nextTabletop).length) {
+        updateBody.tabletop = nextTabletop;
       }
     }
     try {
@@ -3423,8 +3572,11 @@ export class VoiceNodeClient extends EventSpewer {
       }
       return;
     }
-    if (pendingTabletop && guild.pendingTabletop === pendingTabletop) {
-      guild.pendingTabletop = undefined;
+    if (pendingTabletop) {
+      guild.activeTabletop = applyTabletopPatch(guild.activeTabletop, pendingTabletop, false);
+      if (guild.pendingTabletop === pendingTabletop) {
+        guild.pendingTabletop = undefined;
+      }
     }
     if (this.guilds.get(guildId) !== guild) {
       // left while it was asked, the leave's destroy could have come first. Unless a new play is on it already
@@ -3433,6 +3585,11 @@ export class VoiceNodeClient extends EventSpewer {
         to.destroyPlayer(guildId).catch(() => {});
       }
       return;
+    }
+    // the old node's queued speech and listens aren't copied to the new node
+    this.clearSentSpeech(guildId);
+    if (this.listens.has(guildId)) {
+      this.endListen(guildId, 'failed');
     }
     guild.movedAt = Date.now();
     guild.position = {at: Date.now(), value: position};
@@ -3462,6 +3619,9 @@ export class VoiceNodeClient extends EventSpewer {
       }
       this.endListen(guildId, 'left');
     }
+    for (const guildId of Array.from(this.speechSent.keys())) {
+      this.clearSentSpeech(guildId);
+    }
     if (this.recoveryInterval) {
       clearInterval(this.recoveryInterval);
       this.recoveryInterval = null;
@@ -3474,10 +3634,11 @@ export class VoiceNodeClient extends EventSpewer {
       // a pending pause alone is checked again by the new instance's next voice state, the idle leave waits the whole
       // delay again
       this.clearGuildTimers(guild);
-      const { channelId, dryAlone, effects, endpoint, movedAt, node, position, sessionId, shard, speed, tabletopMode, tabletopPausedAlone, tempo, token, volume } = guild;
+      const { activeTabletop, channelId, dryAlone, effects, endpoint, movedAt, node, pendingTabletop, position, sessionId, shard, speed, tabletopMode, tabletopPausedAlone, tempo, token, volume } = guild;
       // a copy, whatever this instance still has running (a command, a move) changes its own
       const handed: HandoverGuild = {
         ...flags,
+        activeTabletop,
         aloneTimeout: null,
         channelId,
         dryAlone,
@@ -3488,6 +3649,7 @@ export class VoiceNodeClient extends EventSpewer {
         movedAt,
         moving: false,
         node,
+        pendingTabletop,
         phase,
         position,
         rejoin,
@@ -3521,7 +3683,7 @@ export class VoiceNodeClient extends EventSpewer {
       recoveredSessions: Array.from(this.recoveredSessions),
       resumeDone: this.resumeDone,
       resumedPlayers: Array.from(this.resumedPlayers).map(([guildId, player]) => {
-        return {channelId: player.channelId, effects: player.effects, guildId, idle: player.idle, nodeId: player.node.id, paused: player.paused, position: player.position, speed: player.speed, tempo: player.tempo, volume: player.volume};
+        return {activeTabletop: player.activeTabletop, channelId: player.channelId, effects: player.effects, guildId, idle: player.idle, nodeId: player.node.id, paused: player.paused, position: player.position, speed: player.speed, tabletopMode: player.tabletopMode, tempo: player.tempo, volume: player.volume};
       }),
       triedResume: this.triedResume,
     };
@@ -3568,8 +3730,8 @@ export class VoiceNodeClient extends EventSpewer {
       }
       const state = stateFromHandover({...old, idleLeaving: !!idleLeaving, rejoinPending: !!rejoinPending}, now);
       const guild = new GuildVoice(old.shard, node, phaseFromSnapshot(state.phase));
-      const { channelId, dryAlone, effects, endpoint, movedAt, position, sessionId, speed, tabletopMode, tabletopPausedAlone, tempo, token, volume } = old;
-      Object.assign(guild, {channelId, dryAlone: !!dryAlone, effects, endpoint, movedAt, position, sessionId, speed, tabletopMode, tabletopPausedAlone: !!tabletopPausedAlone, tempo, token, volume});
+      const { activeTabletop, channelId, dryAlone, effects, endpoint, movedAt, pendingTabletop, position, sessionId, speed, tabletopMode, tabletopPausedAlone, tempo, token, volume } = old;
+      Object.assign(guild, {activeTabletop, channelId, dryAlone: !!dryAlone, effects, endpoint, movedAt, pendingTabletop, position, sessionId, speed, tabletopMode, tabletopPausedAlone: !!tabletopPausedAlone, tempo, token, volume});
       let rejoin = state.rejoin;
       if (rejoin && rejoin.stage === 'awaitingVoice' && this.voiceOf(guild) && rejoin.left) {
         // its voice is all in, the rejoin's over (the stage just wasn't moved on before the handover)
@@ -3596,6 +3758,13 @@ export class VoiceNodeClient extends EventSpewer {
         this.rejoinLater(guildId, guild, guild.channelId);
       }
       this.awaitRejoinVoice(guildId, guild);
+      if (guild.channelId && guild.phase.name !== 'disconnected') {
+        if (guild.tabletopMode && (guild.tabletopPausedAlone || guild.dryAlone) && !this.hasListeners(guild.shard, guild.channelId, true)) {
+          this.recheckAlone(guildId);
+        } else {
+          this.handleListeners(guildId);
+        }
+      }
     }
     for (const { guildId, nodeId, ...player } of handover.resumedPlayers) {
       const node = this.nodes.get(nodeId);
